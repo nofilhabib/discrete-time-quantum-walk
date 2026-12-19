@@ -5,9 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dtqw"
 version = "0.1.0"
-description = "Reproducible discrete-time quantum walk (DTQW) community detection prototype following Mukai & Hatano (2020)."
+description = "Deterministic discrete-time quantum walk (DTQW) community-detection framework: reproducing Mukai & Hatano (2020) and extending to weighted, multiscale, and financial networks."
 readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Nofil Habib" }]
 requires-python = ">=3.10"
+keywords = [
+    "quantum-walk",
+    "community-detection",
+    "complex-networks",
+    "szegedy-walk",
+    "random-matrix-theory",
+    "econophysics",
+]
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
@@ -20,6 +30,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+
+[project.urls]
+Repository = "https://github.com/nofilhabib/discrete-time-quantum-walk"
 
 [tool.setuptools.packages.find]
 where = ["src"]

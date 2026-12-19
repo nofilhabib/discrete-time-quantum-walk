@@ -1,0 +1,157 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+
+\usepackage[margin=1.8cm,top=1.45cm,bottom=1.55cm,columnsep=0.55cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{stfloats}
+
+\definecolor{tumblue}{HTML}{0065BD}
+\definecolor{slate}{HTML}{334155}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=tumblue,
+  citecolor=tumblue,
+  urlcolor=tumblue,
+  pdftitle={Spectral Degeneracy, Dark Subspaces, and Multiscale Community Detection in Weighted Discrete-Time Quantum Walks},
+  pdfauthor={Nofil Habib}
+}
+
+\titleformat{\section}{\normalfont\normalsize\bfseries\color{tumblue}}{\thesection.}{0.45em}{}
+\titlespacing*{\section}{0pt}{5.5pt plus 1.5pt minus 1pt}{2pt plus 0.5pt}
+\captionsetup{font=footnotesize,labelfont=bf,skip=2.5pt}
+\setlist[itemize]{leftmargin=1.05em,nosep,topsep=1.5pt}
+\setlength{\parskip}{1.8pt}
+\setlength{\parindent}{0pt}
+\setlength{\textfloatsep}{6pt plus 1.5pt minus 1.5pt}
+\setlength{\dbltextfloatsep}{6.5pt plus 1.5pt minus 1.5pt}
+\renewcommand{\dbltopfraction}{0.85}
+\renewcommand{\bottomfraction}{0.45}
+\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{dbltopnumber}{3}
+\pagestyle{empty}
+
+\begin{document}
+
+\twocolumn[{%
+  \begin{center}
+    {\Large\bfseries Spectral Degeneracy, Dark Subspaces, and Multiscale\\[2pt]
+    Community Detection in Weighted Discrete-Time Quantum Walks\par}
+    \vspace{3.5pt}
+    {\normalsize\itshape\color{slate} Bachelor's Thesis Proposal (B.Sc.\ Physics, Technical University of Munich)\par}
+    \vspace{3pt}
+    {\small\textbf{Nofil Habib} \quad $\cdot$ \quad December 2026\par}
+  \end{center}
+  \vspace{2.5pt}
+  \begin{center}
+    \begin{minipage}{0.95\textwidth}
+      \footnotesize
+      \textbf{Abstract.} Discrete-time quantum walks (DTQWs) yield a time-scale-invariant community-detection kernel via the infinite-time-averaged transition matrix $\bar{P}(\infty)$. While Mukai and Hatano~\cite{mukai2020} showed that a Fourier coin beats a Grover coin on unweighted planar graphs due to Grover's degenerate $\pm 1$ eigenspace, real networks are weighted, non-planar, and multiscale. Using a verified Python prototype (42 unit tests), we uncover a regime reversal: on weighted equity correlation graphs and multiscale networks with heterogeneous mixing times, the $(D-2N)$-dimensional cycle-localized dark subspace of the Weighted Grover (Szegedy) coin flips from a localization artifact into a structural stabilizer---outperforming Fourier DTQWs and every fixed classical random walk (CRW) horizon $T$ on worst-community F1 ($2\times$ weighted, $\sim 8\times$ unweighted) and isolating a disjoint biotech crowded-trade clique in live SEC 13F filings. This thesis formalizes this spectral mechanism and develops open-system and large-scale empirical extensions.
+    \end{minipage}
+  \end{center}
+  \vspace{4.5pt}
+  \hrule height 0.5pt
+  \vspace{6pt}
+}]
+
+\begin{figure*}[b]
+  \centering
+  \includegraphics[width=\textwidth]{../outputs/port_ordering_sensitivity.png}
+  \caption{\textbf{Port-ordering sensitivity of Fourier DTQW on the 21-node Mukai network ($D=78$, 50 random seeds).} All 50 seeds stay non-degenerate ($78/78$) with threshold accuracy $0.984 \pm 0.004$, yet off-diagonal block contrast spans $[2.09, 3.22]$ ($10.7\%$ relative matrix dispersion), with planar CCW geometric ordering ($3.19$) near the 98th percentile. Grover is strictly permutation-invariant ($2.15\times 10^{-16}$).}
+  \label{fig:ports}
+\end{figure*}
+
+\section{Motivation \& Research Question}
+Classical random walks (CRWs) detect communities only at an unknown stopping horizon $T$: small $T$ fragments large, sparse clusters, whereas large $T$ leaks probability out of small, dense cliques toward a flat stationary distribution $\pi_l \propto k_l$. Mukai and Hatano~\cite{mukai2020} replaced CRWs with the degree-normalized infinite-time average $\bar{P}(\infty)$ of a flip-flop DTQW ($U = SC$, $S|i\to j\rangle = |j\to i\rangle$) on the arc Hilbert space $\mathcal{H} = \bigoplus_{i=1}^N \mathcal{H}_i$ ($\dim \mathcal{H} = D = \sum_i k_i = 2|E|$). On unweighted benchmark graphs, the non-degenerate Fourier coin $C_i^F$ revealed communities, whereas the Grover coin $C_i^G$ exhibited strong self-localization driven by degenerate $\pm 1$ loop eigenstates~\cite{higuchi2014}.
+
+This thesis investigates a \emph{regime extension} of Mukai and Hatano~\cite{mukai2020} to complex networks that are simultaneously (i)~\textbf{weighted}, (ii)~\textbf{non-planar} (no canonical neighbor port ordering), and (iii)~\textbf{multiscale} (small, fast-mixing cliques embedded alongside large, slow-mixing sparse communities).
+
+\textbf{Core Hypothesis.} \emph{On weighted multiscale graphs, the Mukai--Hatano hierarchy reverses: once diagonal self-return is removed in a kernel affinity $A = \frac{1}{2}(\bar{P}+\bar{P}^T)$ ($A_{ii}=0$), the $(D-2N)$-dimensional cycle-localized $\pm 1$ dark subspace of the Weighted Grover (Szegedy) coin~\cite{szegedy2004} acts as a topological stabilizer---anchoring small dense cliques while coherent transport integrates large sparse communities---outperforming both port-dependent Fourier DTQWs and every fixed CRW stopping time $T$.}
+
+\section{Preliminary Results}
+A deterministic linear-algebra prototype (\texttt{dtqw}, 42 offline unit tests) is implemented and verified. Degenerate eigenspaces are treated exactly via unitary Schur decomposition ($U = Q\Lambda Q^\dagger$, tolerance $10^{-9}$) and orthogonal eigenprojectors $\Pi_\alpha$, avoiding the basis-dependent error of naive non-degenerate summation ($\|\bar{P}_{\text{exact}} - \bar{P}_{\text{naive}}\|_F = 0.215$ for Grover on the 21-node graph). Table~\ref{tab:summary} summarizes all four completed benchmarks.
+
+Four empirical and spectral findings motivate the thesis:
+\begin{itemize}
+  \item \textbf{Fourier port-ordering bias:} On non-planar graphs, Fourier dynamics depend on arbitrary neighbor indexing (Fig.~\ref{fig:ports}) and ignore edge weights, trailing Weighted Grover by $\sim 7\times$ in contrast on RMT-cleaned US equities ($4.18$ vs.\ $28.64$) and failing on small multiscale cliques ($\text{F1}(5)=0.062$).
+  \item \textbf{Rank-1 Phase-Grover \& self-loop invariance:} Generalizing the coin to $C_i^{(w)}(\theta)=(1-e^{i\theta})|w_i\rangle\langle w_i|-I_{k_i}$ preserves exact unitarity and port invariance, but its $(D-2N)$-dim dark subspace ($370$ states for $N=60, D=490$) satisfies $C^{(w)}(\theta)|\psi\rangle = -|\psi\rangle$ independently of $\theta$, lifting only one degeneracy ($120\to 121$ distinct eigenvalues). Likewise, lazy self-loops ($w_{ii}=\alpha s_i$) expand the dark space and raise self-localization ($6.37\to 8.42\to 7.69$), confirming that Louvain's 5-vs-6 equity merge (Healthcare + Staples) reflects genuine sector overlap and modularity resolution (splitting cleanly to $\text{ARI}=0.959$ at resolution $1.15$).
+  \item \textbf{Multiscale advantage:} On $[5,15,40]$ graphs (Fig.~\ref{fig:multiscale}), Grover's cycle-localized modes anchor $K_5$ while coherent transport integrates the sparse 40-node ring, yielding $2\times$ (weighted) to $\sim 8\times$ (unweighted) higher worst-community F1 than any fixed CRW horizon $T$.
+  \item \textbf{Real-world boundaries:} On live SEC 13F co-ownership data, Weighted Grover cleanly isolates the disjoint \texttt{Biotech\_Clique} ($\text{F1}=0.923$, $12/12$ pure: Insmed, Celcuity, Spyre, Kodiak, Revolution Medicines vs.\ $0.875$ for all baselines), whereas on sparse Ledoit--Wolf partial correlations (Direct Louvain $\text{ARI}=1.000$) and overlapping multi-style portfolios, direct clustering or CRW wins.
+\end{itemize}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{../outputs/multiscale_rw_vs_dtqw.png}
+  \caption{\textbf{Multiscale $[5,15,40]$ benchmark (weighted, 15 seeds): time-scale-invariant DTQW $\bar{P}(\infty)$ vs.\ Classical RW($T$).} Weighted Grover ($\alpha=0$) reaches $\text{ARI}=0.925$ and $\text{WorstF1}=0.896$ across all scales simultaneously, doubling the best fixed-$T$ CRW ($0.448$ at $T=3$) and outperforming Direct Spectral Clustering on $W$ ($0.515$) and Fourier DTQW ($0.062$).}
+  \label{fig:multiscale}
+\end{figure*}
+
+\begin{table*}[t]
+  \centering
+  \scriptsize
+  \caption{\textbf{Summary of verified preliminary benchmarks} (all metrics deterministically reproduced; 42 unit tests passing).}
+  \label{tab:summary}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{5.4cm} >{\raggedright\arraybackslash}p{5.35cm} @{}}
+    \toprule
+    \textbf{Benchmark} & \textbf{Setup} & \textbf{DTQW Result ($\bar{P}(\infty)$)} & \textbf{Classical Baselines \& Boundaries} \\
+    \midrule
+    1.\ Mukai Repro \& Port Sweep & $N=21$, $D=78$; 50 random port seeds (Fig.~\ref{fig:ports}) & Exact $\pm 1$ Grover mult.\ ($20, 18$); Fourier contrast $2.71\pm0.24$, $10.7\%$ disp.; geom.\ $3.19$ & Degree-rewired null drops contrast $2.67 \to 1.01$; port-avg $\langle\bar{P}\rangle$ restores symmetry ($\text{Acc}=0.986$). \\
+    \addlinespace[2pt]
+    2.\ US Equities (Stage 1 RMT) & 60 stocks, 6 GICS sectors, $T_{\text{obs}}=752$, $\gamma=2$, $D=490$ (5 MP signal modes) & W.\ Grover: Contr.\ $28.64$ vs.\ Fourier $4.18$; Spec.\ $\text{ARI}=0.959$; Phase-Grover $370$-dim dark space $\theta$-invariant ($120\to 121$ evals) & Direct Spec.\ on $W$ drops to $\text{ARI}=0.831$; CRW best $T=3$ ties Spec.\ ARI. \emph{Boundary:} Stage 2 Partial Corr.\ Direct Louv.\ $= 1.000$. \\
+    \addlinespace[2pt]
+    3.\ Multiscale $[5,15,40]$ (Fig.~\ref{fig:multiscale}) & $K_5$ + WS(15) + WS(40), 15 seeds, ASPL $1.0/2.1/3.6$ (weighted \& unweighted) & Weighted: W.\ Grover $\text{WorstF1}=0.896$, $\text{MacroF1}=0.945$. Unweighted: Lazy Grover ($\alpha=0.5$) $\text{WorstF1}=0.738$; Fourier $0.054$ & Best CRW ($T=3$): $\text{WorstF1}=0.448$ ($2.0\times$); Unweighted CRW $\le 0.095$ ($\sim 8\times$), Direct $W$ $0.074$; Louv.\ trade-off at $T=100$ ($\#C=2.3$). \\
+    \addlinespace[2pt]
+    4.\ SEC EDGAR 13F Co-Ownership & 25 filers (5 archetypes), $N=82$ stocks ($44/14/14/10$), TF-IDF vs.\ raw & TF-IDF cuts passive energy $25\times$; W.\ Grover isolates \texttt{Biotech\_Clique}: $\text{F1}=0.923$ ($12/12$ pure vs.\ $0.875$ all baselines) & \emph{Boundary:} overlapping Tech/Value cliques favor CRW ($T=40$)/Direct $W$ ($\text{MacroF1}=0.678$ vs.\ $0.626$); Mgr--Mgr $0.692$ vs.\ $0.639$. \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\section{Proposed Thesis Scope \& Methodology}
+Building directly on the validated codebase, the thesis comprises three focused workstreams:
+
+\textbf{1.\ Analytical Spectral Track (Core).} Derive the exact decomposition of $\bar{P}(\infty)$ for $U = S C^{(w)}$ into (a)~the $2N$-dimensional Szegedy active subspace governed by the discriminant $T_W = D_s^{-1/2} W D_s^{-1/2}$~\cite{szegedy2004} and (b)~the $(D-2N)$-dimensional cycle-localized dark projector $\Pi_{\text{dark}}$~\cite{higuchi2014}. Quantify how $\Pi_{\text{dark}}$ amplifies local triangles/short cycles to offset Laplacian cut-size bias on multiscale graphs, and design higher-rank or edge-phase coins that selectively tune $\Pi_{\text{dark}}$.
+
+\textbf{2.\ Open-System \& Non-Hermitian Extension (Optional).} Model coin decoherence via Kraus dephasing channels $\mathcal{E}_p(\rho)$ to interpolate continuously between unitary Grover/Fourier walks and CRWs, characterizing finite-time convergence $\|\bar{P}(T)-\bar{P}(\infty)\|_F$ near small spectral gaps. Optionally, investigate non-reciprocal edge asymmetry (Hatano--Nelson-type directional bias) on directed exposure networks.
+
+\textbf{3.\ Empirical Stress-Testing \& Scaling.} Extend the equity correlation~\cite{laloux1999} and SEC 13F pipelines to rolling time windows (crisis vs.\ calm regime stability) and replace dense $O(D^3)$ Schur diagonalization with sparse batched evolution / Krylov-projected $\bar{P}(T)$ to scale to $N \ge 500$ assets, benchmarking against Leiden multiresolution modularity~\cite{traag2019}.
+
+\section{Work Plan (14 Weeks)}
+\begin{center}
+  \vspace{-3pt}
+  \scriptsize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}lp{6.8cm}@{}}
+    \toprule
+    \textbf{Weeks} & \textbf{Milestone} \\
+    \midrule
+    1--3 & \textbf{Analytical Framework:} Exact active vs.\ dark projector decomposition of $\bar{P}(\infty)$ and multiscale perturbation bounds. \\
+    4--7 & \textbf{Multiscale \& Open-System Numerics:} Higher-rank weighted coins, Kraus dephasing sweep, finite-$T$ gap scaling. \\
+    8--11 & \textbf{Large-Scale Empirical Validation:} Sparse Krylov/batched evolution ($N\ge 500$), rolling S\&P~500 \& 13F stability tests. \\
+    12--14 & \textbf{Thesis Writing:} Final figures, reproducibility archive, manuscript drafting and revision. \\
+    \bottomrule
+  \end{tabular}
+  \vspace{-2pt}
+\end{center}
+
+\begin{thebibliography}{5}
+\scriptsize
+\setlength{\itemsep}{1.2pt}
+\bibitem{mukai2020} K.~Mukai and N.~Hatano, ``Discrete-time quantum walk on complex networks for community detection,'' \textit{Phys.\ Rev.\ Research} \textbf{2}, 023378 (2020).
+\bibitem{szegedy2004} M.~Szegedy, ``Quantum speed-up of Markov chain based algorithms,'' in \textit{Proc.\ 45th IEEE FOCS}, pp.\ 32--41 (2004).
+\bibitem{higuchi2014} Y.~Higuchi, N.~Konno, I.~Sato, and E.~Segawa, ``Spectral and asymptotic properties of Grover walks on crystal lattices,'' \textit{J.\ Funct.\ Anal.} \textbf{267}, 4197--4235 (2014).
+\bibitem{laloux1999} L.~Laloux, P.~Cizeau, J.-P.~Bouchaud, and M.~Potters, ``Noise dressing of financial correlation matrices,'' \textit{Phys.\ Rev.\ Lett.} \textbf{83}, 1467 (1999).
+\bibitem{traag2019} V.~A.~Traag, L.~Waltman, and N.~J.~van~Eck, ``From Louvain to Leiden: guaranteeing well-connected communities,'' \textit{Sci.\ Rep.} \textbf{9}, 5233 (2019).
+\end{thebibliography}
+
+\end{document}
