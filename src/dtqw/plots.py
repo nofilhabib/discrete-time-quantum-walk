@@ -938,7 +938,7 @@ def plot_multiscale_rw_vs_dtqw(
     for key, col, ls, metric, lbl in ref_spec_a:
         if key in baselines:
             val, _ = baselines[key][metric]
-            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
+            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.3f})")
     ax.set_xscale("log")
     ax.set_xticks(T_arr)
     ax.set_xticklabels([str(int(t)) for t in T_arr], fontsize=7.8)
@@ -968,7 +968,7 @@ def plot_multiscale_rw_vs_dtqw(
     ]:
         if key in baselines:
             val, _ = baselines[key]["worst_f1"]
-            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
+            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.3f})")
 
     ax.set_xscale("log")
     ax.set_xticks(T_arr)
@@ -980,15 +980,18 @@ def plot_multiscale_rw_vs_dtqw(
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
     ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.0, loc="lower left")
 
-    # Panel (c): Per-community Block Contrast (n=5 vs n=40) vs T
+    # Panel (c): Per-community Block Contrast (n=5 vs n=40) vs T (T >= 2; T=1 is identity with 0 off-diag)
     ax = axes[2]
+    mask_c = T_arr >= 2
+    T_c = T_arr[mask_c]
     for key, col, marker, ls, lbl in [
         ("contrast_small", "#e11d48", "o", "-", "CRW Contrast: Small (n=5)"),
         ("contrast_large", "#2563eb", "^", "-", "CRW Contrast: Large (n=40)"),
     ]:
         mu, sd = crw_curves[key]
-        ax.plot(T_arr, mu, marker=marker, ls=ls, color=col, lw=2.0, ms=5.0, label=lbl)
-        ax.fill_between(T_arr, np.maximum(mu - sd, 0.3), mu + sd, color=col, alpha=0.14)
+        mu_c, sd_c = mu[mask_c], sd[mask_c]
+        ax.plot(T_c, mu_c, marker=marker, ls=ls, color=col, lw=2.0, ms=5.0, label=lbl)
+        ax.fill_between(T_c, np.maximum(mu_c - sd_c, 0.3), mu_c + sd_c, color=col, alpha=0.14)
 
     for key, col, ls, metric, lbl in [
         ("Weighted Grover (a=0)", "#c53030", "--", "contrast_small", "W. Grover n=5"),
@@ -1002,8 +1005,8 @@ def plot_multiscale_rw_vs_dtqw(
 
     ax.set_xscale("log")
     ax.set_yscale("log")
-    ax.set_xticks(T_arr)
-    ax.set_xticklabels([str(int(t)) for t in T_arr], fontsize=7.8)
+    ax.set_xticks(T_c)
+    ax.set_xticklabels([str(int(t)) for t in T_c], fontsize=7.8)
     ax.set_xlabel("Classical RW stopping time $T$")
     ax.set_ylabel("Off-diagonal Block Contrast (log scale)")
     ax.set_title("(c) Mixing-Time Separation: Small (n=5) vs. Large (n=40)", fontweight="bold")

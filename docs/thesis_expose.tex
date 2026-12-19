@@ -50,13 +50,13 @@
     \vspace{3.5pt}
     {\normalsize\itshape\color{slate} Bachelor's Thesis Proposal (B.Sc.\ Physics, Technical University of Munich)\par}
     \vspace{3pt}
-    {\small\textbf{Nofil Habib} \quad $\cdot$ \quad December 2026\par}
+    {\small\textbf{Nofil Habib}\par}
   \end{center}
   \vspace{2.5pt}
   \begin{center}
     \begin{minipage}{0.95\textwidth}
       \footnotesize
-      \textbf{Abstract.} Discrete-time quantum walks (DTQWs) yield a time-scale-invariant community-detection kernel via the infinite-time-averaged transition matrix $\bar{P}(\infty)$. While Mukai and Hatano~\cite{mukai2020} showed that a Fourier coin beats a Grover coin on unweighted planar graphs due to Grover's degenerate $\pm 1$ eigenspace, real networks are weighted, non-planar, and multiscale. Using a verified Python prototype (42 unit tests), we uncover a regime reversal: on weighted equity correlation graphs and multiscale networks with heterogeneous mixing times, the $(D-2N)$-dimensional cycle-localized dark subspace of the Weighted Grover (Szegedy) coin flips from a localization artifact into a structural stabilizer---outperforming Fourier DTQWs and every fixed classical random walk (CRW) horizon $T$ on worst-community F1 ($2\times$ weighted, $\sim 8\times$ unweighted) and isolating a disjoint biotech crowded-trade clique in live SEC 13F filings. This thesis formalizes this spectral mechanism and develops open-system and large-scale empirical extensions.
+      \textbf{Abstract.} Discrete-time quantum walks (DTQWs) yield a time-scale-invariant community-detection kernel via the infinite-time-averaged transition matrix $\bar{P}(\infty)$. While Mukai and Hatano~\cite{mukai2020} showed that a Fourier coin beats a Grover coin on unweighted planar graphs due to Grover's degenerate $\pm 1$ eigenspace, real networks are weighted, non-planar, and multiscale. Using a verified Python prototype (42 unit tests), we uncover a regime reversal: on weighted equity correlation graphs and multiscale networks with heterogeneous mixing times, the $(D-2N)$-dimensional cycle-localized dark subspace of the Weighted Grover (Szegedy) coin flips from a localization artifact into a structural stabilizer---outperforming Fourier DTQWs and every fixed classical random walk (CRW) horizon $T$ on worst-community F1 ($2\times$ weighted, $\sim 8\times$ unweighted) and isolating a disjoint biotech clique in live SEC 13F filings, while delineating clear boundaries on sparse precision and overlapping style graphs. This thesis formalizes this spectral mechanism and develops open-system and large-scale empirical extensions.
     \end{minipage}
   \end{center}
   \vspace{4.5pt}
@@ -67,7 +67,7 @@
 \begin{figure*}[b]
   \centering
   \includegraphics[width=\textwidth]{../outputs/port_ordering_sensitivity.png}
-  \caption{\textbf{Port-ordering sensitivity of Fourier DTQW on the 21-node Mukai network ($D=78$, 50 random seeds).} All 50 seeds stay non-degenerate ($78/78$) with threshold accuracy $0.984 \pm 0.004$, yet off-diagonal block contrast spans $[2.09, 3.22]$ ($10.7\%$ relative matrix dispersion), with planar CCW geometric ordering ($3.19$) near the 98th percentile. Grover is strictly permutation-invariant ($2.15\times 10^{-16}$).}
+  \caption{\textbf{Port-ordering sensitivity of Fourier DTQW on the 21-node Mukai network ($D=78$, 50 random seeds).} All 50 seeds stay non-degenerate ($78/78$) with threshold accuracy $0.984 \pm 0.004$, yet off-diagonal block contrast spans $[2.09, 3.22]$ ($10.7\%$ relative matrix dispersion), with planar CCW geometric ordering ($3.19$) near the 98th percentile. Grover is strictly permutation-invariant ($\max|\Delta\bar{P}| = 2.15\times 10^{-16}$; threshold accuracy $0.957$ in panel~b).}
   \label{fig:ports}
 \end{figure*}
 
