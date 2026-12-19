@@ -64,6 +64,8 @@ class CommunityGraph:
     labels_1based: tuple[int, ...] = field(default_factory=tuple)
     community_colors: dict[int, str] = field(default_factory=lambda: dict(DEFAULT_COMMUNITY_COLORS))
     positions: dict[int, tuple[float, float]] | None = None
+    node_names: tuple[str, ...] | None = None
+    community_names: dict[int, str] | None = None
 
     def __post_init__(self) -> None:
         if not self.labels_1based:
@@ -75,7 +77,7 @@ class CommunityGraph:
 
     @property
     def num_directed_edges(self) -> int:
-        return 2 * len(self.edges)
+        return int(np.sum(self.degrees))
 
     @property
     def degrees(self) -> np.ndarray:
@@ -159,7 +161,8 @@ def _compute_ports(
     adj: list[list[int]] = [[] for _ in range(num_nodes)]
     for u, v in edges:
         adj[u].append(v)
-        adj[v].append(u)
+        if u != v:
+            adj[v].append(u)
 
     degrees = [len(nbrs) for nbrs in adj]
     rng = np.random.default_rng(seed)
@@ -325,6 +328,9 @@ def from_adjacency_matrix(
     port_ordering: PortOrdering = "ascending",
     seed: int | None = None,
     threshold: float = 0.0,
+    self_loop_alpha: float = 0.0,
+    node_names: Sequence[str] | None = None,
+    community_names: dict[int, str] | None = None,
 ) -> CommunityGraph:
     """Construct a CommunityGraph from an arbitrary symmetric non-negative weight matrix.
 
@@ -336,15 +342,23 @@ def from_adjacency_matrix(
         communities: Optional community partition (0-based indices). Defaults to one
             single community containing all nodes.
         hubs: Optional 0-based hub indices. Defaults to empty tuple.
-        port_ordering: Neighbor port ordering (``"ascending"`` or ``"random"``).
+        port_ordering: Neighbor port ordering (``"ascending"``, ``"degree_desc"``,
+            ``"weight_desc"``, or ``"random"``).
         seed: RNG seed when ``port_ordering == "random"``.
         threshold: Minimum strictly positive weight to include an edge.
+        self_loop_alpha: Optional lazy self-loop factor ``alpha >= 0``. When ``alpha > 0``,
+            adds a self-loop ``(i, i)`` of weight ``w_ii = alpha * s_i`` where
+            ``s_i = sum_{j != i} w_ij``. Defaults to ``0.0`` (simple graph).
+        node_names: Optional display labels (e.g., ticker symbols) for each node.
+        community_names: Optional mapping from community id to display name (e.g., sector).
     """
     W = np.asarray(weight_matrix, dtype=float)
     if W.ndim != 2 or W.shape[0] != W.shape[1]:
         raise ValueError(f"weight_matrix must be square, got shape {W.shape}.")
     if not np.allclose(W, W.T, atol=1e-12):
         raise ValueError("weight_matrix must be symmetric.")
+    if self_loop_alpha < 0.0:
+        raise ValueError(f"self_loop_alpha must be >= 0, got {self_loop_alpha}.")
 
     num_nodes = W.shape[0]
     cleaned = np.where(W > threshold, W, 0.0)
@@ -355,7 +369,16 @@ def from_adjacency_matrix(
         for v in range(u + 1, num_nodes):
             if cleaned[u, v] > 0.0:
                 edges_list.append((u, v))
-    edges = tuple(edges_list)
+
+    if self_loop_alpha > 0.0:
+        nonloop_strengths = cleaned.sum(axis=1)
+        for i in range(num_nodes):
+            w_ii = float(self_loop_alpha * nonloop_strengths[i])
+            if w_ii > 0.0:
+                cleaned[i, i] = w_ii
+                edges_list.append((i, i))
+
+    edges = tuple(sorted(edges_list))
 
     if communities is None:
         comm_map = {0: tuple(range(num_nodes))}
@@ -387,6 +410,59 @@ def from_adjacency_matrix(
         weights=cleaned,
         ports=ports,
         port_ordering=port_ordering,
+        node_names=tuple(node_names) if node_names is not None else None,
+        community_names=dict(community_names) if community_names is not None else None,
+    )
+
+
+def add_lazy_self_loops(
+    graph: CommunityGraph,
+    self_loop_alpha: float = 0.0,
+    seed: int | None = None,
+) -> CommunityGraph:
+    """Return a copy of ``graph`` with lazy self-loops ``w_ii = alpha * s_i`` (``alpha >= 0``).
+
+    When ``self_loop_alpha == 0.0``, returns a copy without self-loops (or unchanged if
+    none exist). Self-loops are excluded when computing the base node strength ``s_i``.
+    """
+    if self_loop_alpha < 0.0:
+        raise ValueError(f"self_loop_alpha must be >= 0, got {self_loop_alpha}.")
+
+    W = graph.weights.copy()
+    np.fill_diagonal(W, 0.0)
+    base_edges = [(u, v) for u, v in graph.edges if u != v]
+
+    if self_loop_alpha > 0.0:
+        nonloop_strengths = W.sum(axis=1)
+        for i in range(graph.num_nodes):
+            w_ii = float(self_loop_alpha * nonloop_strengths[i])
+            if w_ii > 0.0:
+                W[i, i] = w_ii
+                base_edges.append((i, i))
+
+    edges = tuple(sorted(base_edges))
+    ports = _compute_ports(
+        num_nodes=graph.num_nodes,
+        edges=edges,
+        port_ordering=graph.port_ordering,  # type: ignore[arg-type]
+        positions=graph.positions,
+        weights=W,
+        seed=seed,
+    )
+    return CommunityGraph(
+        num_nodes=graph.num_nodes,
+        edges=edges,
+        communities=graph.communities,
+        node_to_community=graph.node_to_community.copy(),
+        hubs=graph.hubs,
+        weights=W,
+        ports=ports,
+        port_ordering=graph.port_ordering,
+        labels_1based=graph.labels_1based,
+        community_colors=dict(graph.community_colors),
+        positions=graph.positions,
+        node_names=graph.node_names,
+        community_names=dict(graph.community_names) if graph.community_names is not None else None,
     )
 
 
@@ -416,6 +492,8 @@ def with_port_ordering(
         labels_1based=graph.labels_1based,
         community_colors=dict(graph.community_colors),
         positions=graph.positions,
+        node_names=graph.node_names,
+        community_names=dict(graph.community_names) if graph.community_names is not None else None,
     )
 
 

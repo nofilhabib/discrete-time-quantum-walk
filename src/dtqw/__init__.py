@@ -1,8 +1,21 @@
 """Discrete-time quantum walk (DTQW) community-detection prototype (Mukai & Hatano, 2020)."""
 
+from dtqw.finance import (
+    US_SECTOR_UNIVERSE,
+    build_partial_corr_graph,
+    build_stage0_raw_graph,
+    build_stage1_denoised_graph,
+    generate_factor_returns,
+    get_us_sector_metadata,
+    load_or_download_sector_returns,
+    marchenko_pastur_clip,
+    remove_market_mode,
+    sparsify_mst_topk,
+)
 from dtqw.graph import (
     MUKAI_DEFAULT_BRIDGES_1BASED,
     CommunityGraph,
+    add_lazy_self_loops,
     build_mukai_three_community_graph,
     from_adjacency_matrix,
     rewire_degree_preserving,
@@ -11,12 +24,18 @@ from dtqw.graph import (
 from dtqw.metrics import (
     BlockContrastMetrics,
     DegeneracySummary,
+    KernelBenchmarkRow,
     PortOrderingSweepResult,
+    affinity_from_transition,
+    benchmark_weighted_network,
     block_contrast_metrics,
+    cluster_affinity_louvain,
+    cluster_affinity_spectral,
     compare_walks,
     convergence_curve_classical,
     convergence_curve_quantum,
     eigenvalue_degeneracy_summary,
+    evaluate_community_kernel,
     null_model_rewiring_benchmark,
     run_port_ordering_sweep,
 )
@@ -28,6 +47,7 @@ from dtqw.operators import (
     build_shift_operator,
     fourier_coin,
     grover_coin,
+    weighted_phase_grover_coin,
 )
 from dtqw.walk import (
     UnitarySpectrum,

@@ -1,4 +1,4 @@
-"""Publication-style matplotlib visualizations for the DTQW community-detection experiment."""
+"""Publication-style matplotlib visualizations for DTQW and financial network benchmarks."""
 
 from __future__ import annotations
 
@@ -14,7 +14,12 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Circle
 
 from dtqw.graph import CommunityGraph
-from dtqw.metrics import DegeneracySummary, PortOrderingSweepResult, eigenvalue_degeneracy_summary
+from dtqw.metrics import (
+    DegeneracySummary,
+    KernelBenchmarkRow,
+    PortOrderingSweepResult,
+    eigenvalue_degeneracy_summary,
+)
 from dtqw.walk import UnitarySpectrum, spectral_decomposition_unitary
 
 plt.rcParams.update(
@@ -59,23 +64,14 @@ def plot_network_graph(
     comm = graph.node_to_community
     hub_set = set(graph.hubs)
 
-    # Draw intra-community edges first, then highlight inter-community bridge edges.
     for u, v in graph.edges:
         x0, y0 = pos[u]
         x1, y1 = pos[v]
         if comm[u] == comm[v]:
             ax.plot([x0, x1], [y0, y1], color="#94a3b8", lw=1.4, zorder=1)
         else:
-            ax.plot(
-                [x0, x1],
-                [y0, y1],
-                color="#1e293b",
-                lw=2.2,
-                ls="--",
-                zorder=2,
-            )
+            ax.plot([x0, x1], [y0, y1], color="#1e293b", lw=2.2, ls="--", zorder=2)
 
-    # Draw nodes with halo rings on hubs.
     for node in range(graph.num_nodes):
         x, y = pos[node]
         color = graph.community_colors.get(int(comm[node]), "#475569")
@@ -133,137 +129,6 @@ def plot_network_graph(
     return out
 
 
-def plot_port_ordering_sensitivity(
-    sweep: PortOrderingSweepResult,
-    graph: CommunityGraph,
-    output_path: str | Path,
-    vmax: float = 0.06,
-) -> Path:
-    """Plot 4-panel port-ordering sensitivity analysis for Fourier DTQW across random seeds.
-
-    Panels:
-      (a) Off-diagonal contrast ratio distribution across random seeds vs deterministic orderings
-      (b) Mukai threshold accuracy Acc(q=1/D) distribution across random seeds vs baselines
-      (c) Ensemble-averaged transition probability heatmap <P_bar_random(inf)>
-      (d) Per-entry standard deviation heatmap Std_s[P_bar^(s)(inf)]
-    """
-    out = _ensure_parent(output_path)
-
-    off_ratios = np.array([m.offdiag_contrast_ratio for m in sweep.random_metrics], dtype=float)
-    accs = np.array([m.threshold_accuracy for m in sweep.random_metrics], dtype=float)
-    rng = np.random.default_rng(0)
-    jitter = rng.uniform(-0.11, 0.11, size=len(off_ratios))
-
-    fig, axes = plt.subplots(1, 4, figsize=(19.0, 4.7), constrained_layout=True)
-
-    ref_styles = {
-        "ascending": ("#2b6cb0", "--", "Ascending IDs"),
-        "geometric": ("#0d9488", "-.", "Geometric (CCW)"),
-        "degree_desc": ("#7c3aed", ":", "Degree desc."),
-    }
-
-    # Panel (a): Off-diagonal contrast ratio distribution
-    ax = axes[0]
-    bp = ax.boxplot(
-        [off_ratios],
-        positions=[0.0],
-        widths=0.34,
-        patch_artist=True,
-        showfliers=False,
-        medianprops={"color": "#0f172a", "linewidth": 2.0},
-        boxprops={"facecolor": "#bfdbfe", "edgecolor": "#3b82f6", "linewidth": 1.2},
-        whiskerprops={"color": "#475569", "linewidth": 1.2},
-        capprops={"color": "#475569", "linewidth": 1.2},
-    )
-    _ = bp
-    ax.scatter(jitter, off_ratios, s=22, color="#1d4ed8", alpha=0.65, zorder=3, label=f"Random ({sweep.num_random_seeds} seeds)")
-    for key, (color, ls, lbl) in ref_styles.items():
-        if key in sweep.deterministic_metrics:
-            val = sweep.deterministic_metrics[key].offdiag_contrast_ratio
-            ax.axhline(val, color=color, ls=ls, lw=1.8, label=f"{lbl} ({val:.2f})")
-    ens_ratio = sweep.ensemble_mean_metrics.offdiag_contrast_ratio
-    ax.axhline(ens_ratio, color="#d97706", ls="-", lw=2.0, label=f"Port-avg <P> ({ens_ratio:.2f})")
-    ax.set_xticks([0.0])
-    ax.set_xticklabels([f"Random\n(n={sweep.num_random_seeds})"])
-    ax.set_xlim(-0.55, 0.55)
-    ax.set_ylabel("Off-diag contrast ratio (IntraOff / Inter)")
-    ax.set_title("(a) Contrast Ratio Sensitivity", fontweight="bold", pad=8)
-    ax.grid(True, axis="y", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=7.6, loc="lower right")
-
-    # Panel (b): Mukai threshold accuracy Acc(q = 1/D)
-    ax = axes[1]
-    ax.boxplot(
-        [accs],
-        positions=[0.0],
-        widths=0.34,
-        patch_artist=True,
-        showfliers=False,
-        medianprops={"color": "#0f172a", "linewidth": 2.0},
-        boxprops={"facecolor": "#bbf7d0", "edgecolor": "#16a34a", "linewidth": 1.2},
-        whiskerprops={"color": "#475569", "linewidth": 1.2},
-        capprops={"color": "#475569", "linewidth": 1.2},
-    )
-    ax.scatter(jitter, accs, s=22, color="#15803d", alpha=0.65, zorder=3, label=f"Random ({sweep.num_random_seeds} seeds)")
-    for key, (color, ls, lbl) in ref_styles.items():
-        if key in sweep.deterministic_metrics:
-            val = sweep.deterministic_metrics[key].threshold_accuracy
-            ax.axhline(val, color=color, ls=ls, lw=1.8, label=f"{lbl} ({val:.3f})")
-    ens_acc = sweep.ensemble_mean_metrics.threshold_accuracy
-    ax.axhline(ens_acc, color="#d97706", ls="-", lw=2.0, label=f"Port-avg <P> ({ens_acc:.3f})")
-    g_acc = sweep.grover_metrics.threshold_accuracy
-    ax.axhline(g_acc, color="#c53030", ls=(0, (3, 1, 1, 1)), lw=1.6, label=f"Grover inv. ({g_acc:.3f})")
-    ax.set_xticks([0.0])
-    ax.set_xticklabels([f"Random\n(n={sweep.num_random_seeds})"])
-    ax.set_xlim(-0.55, 0.55)
-    ax.set_ylim(min(0.88, float(np.min(accs)) - 0.02), 1.005)
-    ax.set_ylabel("Threshold accuracy Acc($q=1/D$)")
-    ax.set_title("(b) Community Accuracy Sensitivity", fontweight="bold", pad=8)
-    ax.grid(True, axis="y", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=7.6, loc="lower right")
-
-    # Panel (c): Ensemble-averaged <P_bar_random(inf)>
-    ax = axes[2]
-    im_mean = ax.imshow(
-        sweep.ensemble_mean_P,
-        origin="upper",
-        cmap="viridis",
-        vmin=0.0,
-        vmax=vmax,
-        interpolation="nearest",
-        aspect="equal",
-    )
-    ax.set_title(f"(c) Port-Averaged $\\langle\\bar{{P}}\\rangle$ ({sweep.num_random_seeds} seeds)", fontweight="bold", pad=8)
-    _annotate_heatmap_axes(ax, graph, show_ylabel=True)
-    cbar_m = fig.colorbar(im_mean, ax=ax, fraction=0.046, pad=0.04, extend="max")
-    cbar_m.set_label("$\\langle\\bar{P}(i \\to l)\\rangle$")
-
-    # Panel (d): Entrywise Std_s[P_bar^(s)(inf)]
-    ax = axes[3]
-    im_std = ax.imshow(
-        sweep.ensemble_std_P,
-        origin="upper",
-        cmap="magma",
-        vmin=0.0,
-        interpolation="nearest",
-        aspect="equal",
-    )
-    ax.set_title("(d) Entrywise Std $\\sigma[\\bar{P}(i \\to l)]$", fontweight="bold", pad=8)
-    _annotate_heatmap_axes(ax, graph, show_ylabel=False)
-    cbar_s = fig.colorbar(im_std, ax=ax, fraction=0.046, pad=0.04)
-    cbar_s.set_label("Std across port seeds")
-
-    fig.suptitle(
-        f"Fourier DTQW Port-Ordering Sensitivity Sweep (N={graph.num_nodes}, D={graph.num_directed_edges}, {sweep.num_random_seeds} Random Seeds)",
-        fontsize=12.5,
-        fontweight="bold",
-        y=1.04,
-    )
-    fig.savefig(out, bbox_inches="tight")
-    plt.close(fig)
-    return out
-
-
 def _annotate_heatmap_axes(ax: plt.Axes, graph: CommunityGraph, show_ylabel: bool = True) -> None:
     """Apply 1-based ticks and community boundary dividers to an N x N transition heatmap."""
     N = graph.num_nodes
@@ -277,7 +142,6 @@ def _annotate_heatmap_axes(ax: plt.Axes, graph: CommunityGraph, show_ylabel: boo
     if show_ylabel:
         ax.set_ylabel("Initial node i")
 
-    # Community boundaries between consecutive community blocks
     comm = graph.node_to_community
     boundaries = [idx - 0.5 for idx in range(1, N) if comm[idx] != comm[idx - 1]]
     for b in boundaries:
@@ -333,7 +197,7 @@ def plot_transition_heatmaps(
     if 0.0 < q < vmax:
         cbar.ax.axhline(q, color="#f59e0b", lw=2.0)
         cbar.ax.annotate(
-            f"$q=1/D$",
+            "$q=1/D$",
             xy=(0.0, q),
             xytext=(-0.25, q),
             xycoords=("axes fraction", "data"),
@@ -441,7 +305,6 @@ def plot_eigenvalue_spectrum(
         ax.set_ylabel("Im($\\lambda$)")
         ax.set_title(title, fontweight="bold")
 
-    # Canonicalize phases at the -pi / +pi branch cut (eigenvalue -1) to +pi
     def _canon_phases(phases: np.ndarray) -> np.ndarray:
         return np.where(np.abs(phases + np.pi) < 1e-9, np.pi, phases)
 
@@ -487,7 +350,6 @@ def plot_convergence(
         if first_series is None:
             first_series = np.asarray(errs, dtype=float)
 
-    # Reference O(1/T) slope line anchored near the upper end of the plot
     if first_series is not None and len(T_arr) >= 2:
         anchor = float(first_series[0]) * float(T_arr[0]) * 1.4
         ref = anchor / T_arr
@@ -511,14 +373,7 @@ def plot_port_ordering_sensitivity(
     output_path: str | Path,
     vmax: float = 0.06,
 ) -> Path:
-    """Plot 4-panel port-ordering sensitivity analysis for Fourier DTQW across random seeds.
-
-    Panels:
-      (a) Off-diagonal contrast ratio distribution across random seeds vs deterministic orderings
-      (b) Mukai threshold accuracy Acc(q=1/D) distribution across random seeds vs baselines
-      (c) Ensemble-averaged transition probability heatmap <P_bar_random(inf)>
-      (d) Per-entry standard deviation heatmap Std_s[P_bar^(s)(inf)]
-    """
+    """Plot 4-panel port-ordering sensitivity analysis for Fourier DTQW across random seeds."""
     out = _ensure_parent(output_path)
 
     off_ratios = np.array([m.offdiag_contrast_ratio for m in sweep.random_metrics], dtype=float)
@@ -534,9 +389,8 @@ def plot_port_ordering_sensitivity(
         "degree_desc": ("#7c3aed", ":", "Degree desc."),
     }
 
-    # Panel (a): Off-diagonal contrast ratio distribution
     ax = axes[0]
-    bp = ax.boxplot(
+    ax.boxplot(
         [off_ratios],
         positions=[0.0],
         widths=0.34,
@@ -547,7 +401,6 @@ def plot_port_ordering_sensitivity(
         whiskerprops={"color": "#475569", "linewidth": 1.2},
         capprops={"color": "#475569", "linewidth": 1.2},
     )
-    _ = bp
     ax.scatter(jitter, off_ratios, s=22, color="#1d4ed8", alpha=0.65, zorder=3, label=f"Random ({sweep.num_random_seeds} seeds)")
     for key, (color, ls, lbl) in ref_styles.items():
         if key in sweep.deterministic_metrics:
@@ -563,7 +416,6 @@ def plot_port_ordering_sensitivity(
     ax.grid(True, axis="y", ls=":", color="#e2e8f0")
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=7.6, loc="lower right")
 
-    # Panel (b): Mukai threshold accuracy Acc(q = 1/D)
     ax = axes[1]
     ax.boxplot(
         [accs],
@@ -594,7 +446,6 @@ def plot_port_ordering_sensitivity(
     ax.grid(True, axis="y", ls=":", color="#e2e8f0")
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=7.6, loc="lower right")
 
-    # Panel (c): Ensemble-averaged <P_bar_random(inf)>
     ax = axes[2]
     im_mean = ax.imshow(
         sweep.ensemble_mean_P,
@@ -610,7 +461,6 @@ def plot_port_ordering_sensitivity(
     cbar_m = fig.colorbar(im_mean, ax=ax, fraction=0.046, pad=0.04, extend="max")
     cbar_m.set_label("$\\langle\\bar{P}(i \\to l)\\rangle$")
 
-    # Panel (d): Entrywise Std_s[P_bar^(s)(inf)]
     ax = axes[3]
     im_std = ax.imshow(
         sweep.ensemble_std_P,
@@ -630,6 +480,318 @@ def plot_port_ordering_sensitivity(
         fontsize=12.5,
         fontweight="bold",
         y=1.04,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def _annotate_sector_heatmap(
+    ax: plt.Axes,
+    graph: CommunityGraph,
+    show_ylabel: bool = True,
+    show_xlabel: bool = True,
+) -> None:
+    """Place sector block boundaries and centered sector labels on an N x N equity heatmap."""
+    N = graph.num_nodes
+    comm = graph.node_to_community
+    boundaries = [idx - 0.5 for idx in range(1, N) if comm[idx] != comm[idx - 1]]
+    for b in boundaries:
+        ax.axhline(b, color="white", lw=1.1, ls="--", alpha=0.85)
+        ax.axvline(b, color="white", lw=1.1, ls="--", alpha=0.85)
+
+    centers: list[float] = []
+    labels: list[str] = []
+    for cid, nodes in sorted(graph.communities.items()):
+        centers.append(0.5 * (nodes[0] + nodes[-1]))
+        raw_name = (
+            graph.community_names.get(cid, f"C{cid + 1}")
+            if graph.community_names is not None
+            else f"C{cid + 1}"
+        )
+        short = (
+            raw_name.replace("Consumer Staples", "Staples")
+            .replace("Technology", "Tech")
+            .replace("Healthcare", "Health")
+            .replace("Financials", "Fin.")
+            .replace("Utilities", "Util.")
+        )
+        labels.append(short)
+
+    if show_xlabel:
+        ax.set_xticks(centers)
+        ax.set_xticklabels(labels, rotation=32, ha="right", fontsize=8.0)
+    else:
+        ax.set_xticks([])
+    if show_ylabel:
+        ax.set_yticks(centers)
+        ax.set_yticklabels(labels, fontsize=8.0)
+    else:
+        ax.set_yticks([])
+
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color("#cbd5e1")
+        spine.set_linewidth(0.8)
+
+
+def plot_finance_heatmaps(
+    stage0_by_name: Mapping[str, KernelBenchmarkRow],
+    stage1_by_name: Mapping[str, KernelBenchmarkRow],
+    graph0: CommunityGraph,
+    graph1: CommunityGraph,
+    output_path: str | Path,
+) -> Path:
+    """Plot 2x4 sector-ordered transition probability heatmaps: Stage 0 (Raw) vs. Stage 1 (Denoised)."""
+    out = _ensure_parent(output_path)
+
+    def _find(by_name: Mapping[str, KernelBenchmarkRow], prefix: str) -> KernelBenchmarkRow:
+        for k, v in by_name.items():
+            if k.startswith(prefix):
+                return v
+        raise KeyError(f"No benchmark row starting with {prefix!r}")
+
+    col_specs = [
+        ("Fourier DTQW (weight_desc)", "Fourier (weight_desc)"),
+        ("Weighted Grover (Szegedy, pi)", "Weighted Grover ($\\theta=\\pi$)"),
+        ("Phase-Grover (best=", "Best Phase-Grover"),
+        ("Classical RW (T=15)", "Classical RW ($T=15$)"),
+    ]
+
+    fig, axes = plt.subplots(2, 4, figsize=(18.2, 8.8), constrained_layout=True)
+
+    for row_idx, (stage_lbl, by_name, graph) in enumerate(
+        [("Stage 0: Raw Corr.", stage0_by_name, graph0), ("Stage 1: Market-Rem. + RMT", stage1_by_name, graph1)]
+    ):
+        for col_idx, (prefix, title_base) in enumerate(col_specs):
+            ax = axes[row_idx, col_idx]
+            row = _find(by_name, prefix)
+            mat = row.matrix.copy()
+            off_vals = mat[~np.eye(mat.shape[0], dtype=bool)]
+            vmax = max(float(np.percentile(off_vals, 99.0)), 1e-6)
+            im = ax.imshow(
+                mat,
+                origin="upper",
+                cmap="viridis",
+                vmin=0.0,
+                vmax=vmax,
+                interpolation="nearest",
+                aspect="equal",
+            )
+            extra_lbl = ""
+            if prefix.startswith("Phase-Grover") and "theta" in row.extra:
+                extra_lbl = f" ($\\theta={row.extra['theta'] / np.pi:.2f}\\pi$)"
+            ax.set_title(
+                f"{title_base}{extra_lbl}\nARI={row.ari_spectral:.2f}, Contr={row.offdiag_contrast_ratio:.2f}",
+                fontsize=9.5,
+                fontweight="bold",
+                pad=6,
+            )
+            _annotate_sector_heatmap(
+                ax,
+                graph,
+                show_ylabel=(col_idx == 0),
+                show_xlabel=(row_idx == 1),
+            )
+            if col_idx == 0:
+                ax.set_ylabel(f"{stage_lbl}\nSector", fontweight="bold", fontsize=9.5)
+            cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
+            cbar.ax.tick_params(labelsize=7.2)
+
+    fig.suptitle(
+        "60 US Equities (6 GICS Sectors) — Sector-Ordered Transition Matrices $\\bar{P}(\\infty)$: Stage 0 vs. Stage 1",
+        fontsize=12.8,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_phase_grover_sweep(
+    phase_sweep: Sequence[tuple[float, KernelBenchmarkRow]],
+    fourier_row: KernelBenchmarkRow,
+    direct_row: KernelBenchmarkRow,
+    output_path: str | Path,
+) -> Path:
+    """Plot ARI, NMI, Off-diagonal Contrast, and Distinct Eigenvalues vs. theta in (0, 2*pi)."""
+    out = _ensure_parent(output_path)
+
+    thetas_pi = np.array([th / np.pi for th, _ in phase_sweep], dtype=float)
+    ari_spec = np.array([r.ari_spectral for _, r in phase_sweep], dtype=float)
+    ari_louv = np.array([r.ari_louvain for _, r in phase_sweep], dtype=float)
+    nmi_spec = np.array([r.nmi_spectral for _, r in phase_sweep], dtype=float)
+    contrast = np.array([r.offdiag_contrast_ratio for _, r in phase_sweep], dtype=float)
+    distinct = np.array([r.distinct_eigenvalues or 0 for _, r in phase_sweep], dtype=float)
+    dim = phase_sweep[0][1].hilbert_dim or 1
+
+    fig, axes = plt.subplots(1, 3, figsize=(16.0, 4.6), constrained_layout=True)
+
+    ax = axes[0]
+    ax.plot(thetas_pi, ari_spec, "o-", color="#2b6cb0", lw=2.0, ms=5.5, label="Phase-Grover ARI (Spectral)")
+    ax.plot(thetas_pi, nmi_spec, "s--", color="#0d9488", lw=1.7, ms=4.8, label="Phase-Grover NMI (Spectral)")
+    ax.plot(thetas_pi, ari_louv, "^:", color="#d97706", lw=1.6, ms=4.8, label="Phase-Grover ARI (Louvain)")
+    ax.axhline(fourier_row.ari_spectral, color="#7c3aed", ls="-.", lw=1.4, label=f"Fourier ARI ({fourier_row.ari_spectral:.2f})")
+    ax.axhline(direct_row.ari_spectral, color="#334155", ls=":", lw=1.4, label=f"Direct W ARI ({direct_row.ari_spectral:.2f})")
+    ax.axvline(1.0, color="#c53030", ls=":", lw=1.1, alpha=0.7)
+    ax.set_xlabel("Phase angle $\\theta / \\pi$")
+    ax.set_ylabel("Score")
+    ax.set_ylim(-0.02, 1.05)
+    ax.set_title("(a) Sector Recovery vs. Phase $\\theta$", fontweight="bold")
+    ax.grid(True, ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=7.6, loc="lower center")
+
+    ax = axes[1]
+    ax.plot(thetas_pi, contrast, "o-", color="#c53030", lw=2.0, ms=5.5, label="Phase-Grover Off-diag Contrast")
+    ax.axhline(fourier_row.offdiag_contrast_ratio, color="#7c3aed", ls="-.", lw=1.5, label=f"Fourier ({fourier_row.offdiag_contrast_ratio:.2f})")
+    ax.axvline(1.0, color="#c53030", ls=":", lw=1.1, alpha=0.7)
+    ax.set_xlabel("Phase angle $\\theta / \\pi$")
+    ax.set_ylabel("Off-diagonal contrast (IntraOff / Inter)")
+    ax.set_title("(b) Community Block Contrast vs. $\\theta$", fontweight="bold")
+    ax.grid(True, ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=8.0)
+
+    ax = axes[2]
+    ax.plot(thetas_pi, distinct, "o-", color="#0f766e", lw=2.0, ms=5.5, label="Distinct eigenvalues")
+    ax.axhline(dim, color="#475569", ls="--", lw=1.2, label=f"Full dimension D = {dim}")
+    ax.axvline(1.0, color="#c53030", ls=":", lw=1.1, alpha=0.7, label="$\\theta=\\pi$ (Szegedy / Grover)")
+    ax.set_xlabel("Phase angle $\\theta / \\pi$")
+    ax.set_ylabel("Number of distinct eigenvalues")
+    ax.set_title("(c) Spectral Degeneracy Lifting vs. $\\theta$", fontweight="bold")
+    ax.grid(True, ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=8.0)
+
+    fig.suptitle(
+        "Stage 1 (Denoised Equity Network) — Weighted Phase-Grover Coin Sweep over $\\theta \\in (0, 2\\pi)$",
+        fontsize=12.2,
+        fontweight="bold",
+        y=1.04,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_finance_benchmark_bars(
+    stage_benchmarks: Mapping[str, Sequence[KernelBenchmarkRow]],
+    output_path: str | Path,
+) -> Path:
+    """Plot side-by-side ARI & NMI bar charts across Stage 0, Stage 1, and Partial Correlation."""
+    out = _ensure_parent(output_path)
+    stage_names = list(stage_benchmarks.keys())
+    num_stages = len(stage_names)
+
+    fig, axes = plt.subplots(1, num_stages, figsize=(6.2 * num_stages, 5.4), constrained_layout=True, sharey=True)
+    if num_stages == 1:
+        axes = [axes]
+
+    for idx, stage_name in enumerate(stage_names):
+        ax = axes[idx]
+        rows = stage_benchmarks[stage_name]
+        labels = []
+        for r in rows:
+            if r.name.startswith("Phase-Grover (best="):
+                labels.append("Phase-Grover (best $\\theta$)")
+            elif r.name.startswith("Classical RW (best T="):
+                labels.append("Classical RW (best $T$)")
+            else:
+                labels.append(r.name)
+        y = np.arange(len(labels))
+        h = 0.26
+
+        ari_s = [r.ari_spectral for r in rows]
+        nmi_s = [r.nmi_spectral for r in rows]
+        ari_l = [r.ari_louvain for r in rows]
+
+        ax.barh(y - h, ari_s, height=h, color="#2b6cb0", label="ARI (Spectral, K=6)")
+        ax.barh(y, nmi_s, height=h, color="#0d9488", label="NMI (Spectral, K=6)")
+        ax.barh(y + h, ari_l, height=h, color="#d97706", label="ARI (Louvain, unsup.)")
+
+        ax.set_yticks(y)
+        if idx == 0:
+            ax.set_yticklabels(labels, fontsize=8.6)
+        ax.invert_yaxis()
+        ax.set_xlim(0.0, 1.12)
+        ax.set_xlabel("Score")
+        ax.set_title(stage_name, fontweight="bold", pad=8)
+        ax.grid(True, axis="x", ls=":", color="#e2e8f0")
+
+        for yi, val in zip(y - h, ari_s):
+            ax.text(min(val + 0.015, 1.03), yi, f"{val:.2f}", va="center", fontsize=7.2, color="#1e3a8a")
+
+    handles, leg_labels = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        leg_labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.02),
+        ncol=3,
+        frameon=False,
+        fontsize=9.2,
+    )
+    fig.suptitle(
+        "US 60-Stock Sector Recovery: DTQW Variants vs. Classical RW & Direct Graph Clustering",
+        fontsize=12.5,
+        fontweight="bold",
+        y=1.04,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_snr_phase_transition(
+    obs_ratios: Sequence[float],
+    ari_stats: Mapping[str, tuple[np.ndarray, np.ndarray]],
+    contrast_stats: Mapping[str, tuple[np.ndarray, np.ndarray]],
+    output_path: str | Path,
+) -> Path:
+    """Plot synthetic factor-model SNR sweep: ARI and Off-diagonal Contrast vs. T_obs / N."""
+    out = _ensure_parent(output_path)
+    x = np.asarray(obs_ratios, dtype=float)
+
+    palette = [
+        ("#7c3aed", "o", "-"),
+        ("#c53030", "s", "-"),
+        ("#2b6cb0", "D", "-"),
+        ("#0d9488", "^", "--"),
+        ("#334155", "v", ":"),
+    ]
+
+    fig, axes = plt.subplots(1, 2, figsize=(13.6, 5.0), constrained_layout=True)
+
+    for panel_idx, (stats, ylabel, title) in enumerate(
+        [
+            (ari_stats, "Adjusted Rand Index (ARI, Spectral)", "(a) Sector Recovery ARI vs. Observation Ratio"),
+            (contrast_stats, "Off-diagonal Block Contrast (IntraOff / Inter)", "(b) Community Block Contrast vs. Observation Ratio"),
+        ]
+    ):
+        ax = axes[panel_idx]
+        for idx, (name, (mean_arr, std_arr)) in enumerate(stats.items()):
+            color, marker, ls = palette[idx % len(palette)]
+            ax.plot(x, mean_arr, marker=marker, ls=ls, color=color, lw=2.0, ms=5.5, label=name)
+            low = np.maximum(mean_arr - std_arr, 0.5) if panel_idx == 1 else np.clip(mean_arr - std_arr, 0.0, 1.0)
+            high = mean_arr + std_arr if panel_idx == 1 else np.clip(mean_arr + std_arr, 0.0, 1.0)
+            ax.fill_between(x, low, high, color=color, alpha=0.14)
+        ax.set_xscale("log")
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"{val:g}" for val in x])
+        ax.set_xlabel("Observation ratio $T_{\\mathrm{obs}} / N$ (higher = higher SNR)")
+        ax.set_ylabel(ylabel)
+        if panel_idx == 0:
+            ax.set_ylim(-0.02, 1.05)
+        else:
+            ax.set_yscale("log")
+        ax.set_title(title, fontweight="bold")
+        ax.grid(True, which="both", ls=":", color="#e2e8f0")
+        ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=8.2, loc="lower right" if panel_idx == 0 else "upper left")
+
+    fig.suptitle(
+        "Synthetic Multi-Factor SNR Phase Transition ($N=48$, 4 Sectors, $\\beta_m=0.6$, $\\beta_s=0.5$, Stage 1 RMT)",
+        fontsize=12.0,
+        fontweight="bold",
+        y=1.03,
     )
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)

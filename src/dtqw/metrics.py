@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 from typing import Sequence
 
+import networkx as nx
 import numpy as np
+from sklearn.cluster import SpectralClustering
+from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
 from dtqw.graph import CommunityGraph, PortOrdering, rewire_degree_preserving, with_port_ordering
 from dtqw.operators import CoinType, HilbertSpace, build_evolution_operator
@@ -428,3 +432,361 @@ def run_port_ordering_sweep(
         grover_metrics=grover_metrics,
         mean_relative_matrix_dispersion=float(np.mean(rel_dispersions)),
     )
+
+
+# ---------------------------------------------------------------------------
+# Kernel-based community extraction & weighted-network benchmarking
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class KernelBenchmarkRow:
+    """Evaluation summary for a single walk or direct-affinity baseline."""
+
+    name: str
+    ari_spectral: float
+    nmi_spectral: float
+    ari_louvain: float
+    nmi_louvain: float
+    louvain_num_clusters: int
+    offdiag_contrast_ratio: float
+    self_localization_ratio: float
+    distinct_eigenvalues: int | None
+    hilbert_dim: int | None
+    runtime_sec: float
+    matrix: np.ndarray
+    extra: dict[str, float]
+
+
+def affinity_from_transition(P: np.ndarray) -> np.ndarray:
+    """Convert any N x N matrix into a symmetric non-negative affinity with zero diagonal."""
+    A = 0.5 * (np.asarray(P, dtype=float) + np.asarray(P, dtype=float).T)
+    A = np.maximum(A, 0.0)
+    np.fill_diagonal(A, 0.0)
+    return A
+
+
+def cluster_affinity_spectral(
+    affinity: np.ndarray,
+    num_clusters: int,
+    seed: int = 42,
+) -> np.ndarray:
+    """Extract hard community labels via Spectral Clustering on a precomputed affinity matrix."""
+    A = affinity_from_transition(affinity)
+    # Guard against numerical all-zero rows so SpectralClustering never fails
+    row_sums = A.sum(axis=1)
+    if np.any(row_sums <= 1e-15):
+        A = A + 1e-12
+        np.fill_diagonal(A, 0.0)
+    sc = SpectralClustering(
+        n_clusters=int(num_clusters),
+        affinity="precomputed",
+        random_state=seed,
+        assign_labels="kmeans",
+        n_init=10,
+    )
+    return sc.fit_predict(A)
+
+
+def cluster_affinity_louvain(
+    affinity: np.ndarray,
+    seed: int = 42,
+    resolution: float = 1.0,
+) -> np.ndarray:
+    """Extract unsupervised community labels via Louvain modularity optimization."""
+    A = affinity_from_transition(affinity)
+    N = A.shape[0]
+    g = nx.Graph()
+    g.add_nodes_from(range(N))
+    for i in range(N):
+        for j in range(i + 1, N):
+            if A[i, j] > 0.0:
+                g.add_edge(i, j, weight=float(A[i, j]))
+    comms = nx.community.louvain_communities(g, weight="weight", resolution=resolution, seed=seed)
+    labels = np.empty(N, dtype=int)
+    for cid, members in enumerate(comms):
+        for node in members:
+            labels[int(node)] = cid
+    return labels
+
+
+def evaluate_community_kernel(
+    name: str,
+    matrix: np.ndarray,
+    graph: CommunityGraph,
+    runtime_sec: float,
+    distinct_eigenvalues: int | None = None,
+    hilbert_dim: int | None = None,
+    seed: int = 42,
+    extra: dict[str, float] | None = None,
+) -> KernelBenchmarkRow:
+    """Evaluate a transition or affinity matrix with Spectral Clustering, Louvain, and contrast metrics."""
+    y_true = graph.node_to_community
+    num_clusters = len(graph.communities)
+
+    aff = affinity_from_transition(matrix)
+    y_spec = cluster_affinity_spectral(aff, num_clusters=num_clusters, seed=seed)
+    y_louv = cluster_affinity_louvain(aff, seed=seed)
+
+    ari_spec = float(adjusted_rand_score(y_true, y_spec))
+    nmi_spec = float(normalized_mutual_info_score(y_true, y_spec))
+    ari_louv = float(adjusted_rand_score(y_true, y_louv))
+    nmi_louv = float(normalized_mutual_info_score(y_true, y_louv))
+    n_louv = int(len(np.unique(y_louv)))
+
+    cm = block_contrast_metrics(matrix, graph)
+    return KernelBenchmarkRow(
+        name=name,
+        ari_spectral=ari_spec,
+        nmi_spectral=nmi_spec,
+        ari_louvain=ari_louv,
+        nmi_louvain=nmi_louv,
+        louvain_num_clusters=n_louv,
+        offdiag_contrast_ratio=cm.offdiag_contrast_ratio,
+        self_localization_ratio=cm.self_localization_ratio,
+        distinct_eigenvalues=distinct_eigenvalues,
+        hilbert_dim=hilbert_dim,
+        runtime_sec=runtime_sec,
+        matrix=matrix,
+        extra={} if extra is None else dict(extra),
+    )
+
+
+def benchmark_weighted_network(
+    graph: CommunityGraph,
+    phase_thetas: Sequence[float] = (
+        np.pi / 4.0,
+        np.pi / 2.0,
+        3.0 * np.pi / 4.0,
+        5.0 * np.pi / 6.0,
+        np.pi,
+    ),
+    crw_T_grid: Sequence[int] = (3, 5, 10, 15, 25, 50),
+    crw_fixed_T: int = 15,
+    fourier_port_avg_seeds: int = 10,
+    init: CoinInitScheme = "incoherent_ports",
+    normalization: NormalizationScheme = "target_degree",
+    deg_tol: float = 1e-9,
+    cluster_seed: int = 42,
+) -> dict[str, object]:
+    """Run all DTQW variants, Classical RW baselines, and direct W clustering on ``graph``.
+
+    Returns a dictionary containing:
+      * ``rows``: ordered list of ``KernelBenchmarkRow`` for summary tables/plots.
+      * ``phase_sweep``: list of ``(theta, KernelBenchmarkRow)`` across ``phase_thetas``.
+      * ``crw_sweep``: list of ``(T, KernelBenchmarkRow)`` across ``crw_T_grid``.
+      * ``by_name``: lookup dict from row name to ``KernelBenchmarkRow``.
+    """
+    rows: list[KernelBenchmarkRow] = []
+
+    # 1. Fourier DTQW (weight_desc)
+    t0 = time.perf_counter()
+    g_wdesc = with_port_ordering(graph, port_ordering="weight_desc")
+    U_f, _, _, sp_f = build_evolution_operator(g_wdesc, coin="fourier")
+    spec_f = spectral_decomposition_unitary(U_f, deg_tol=deg_tol)
+    P_f = infinite_time_average(
+        U_f, sp_f, init=init, normalization=normalization, deg_tol=deg_tol, spectrum=spec_f, graph=g_wdesc
+    )
+    dt = time.perf_counter() - t0
+    deg_f = eigenvalue_degeneracy_summary(U_f, deg_tol=deg_tol, spectrum=spec_f)
+    rows.append(
+        evaluate_community_kernel(
+            name="Fourier DTQW (weight_desc)",
+            matrix=P_f,
+            graph=g_wdesc,
+            runtime_sec=dt,
+            distinct_eigenvalues=deg_f.num_distinct,
+            hilbert_dim=deg_f.dim,
+            seed=cluster_seed,
+        )
+    )
+
+    # 2. Fourier DTQW (port-avg over random port seeds)
+    if fourier_port_avg_seeds > 0:
+        t0 = time.perf_counter()
+        P_acc = np.zeros((graph.num_nodes, graph.num_nodes), dtype=float)
+        distinct_list: list[int] = []
+        dim_f = sp_f.dim
+        for s in range(fourier_port_avg_seeds):
+            g_rnd = with_port_ordering(graph, port_ordering="random", seed=1000 + s)
+            U_r, _, _, sp_r = build_evolution_operator(g_rnd, coin="fourier")
+            spec_r = spectral_decomposition_unitary(U_r, deg_tol=deg_tol)
+            P_acc += infinite_time_average(
+                U_r, sp_r, init=init, normalization=normalization, deg_tol=deg_tol, spectrum=spec_r, graph=g_rnd
+            )
+            distinct_list.append(len(spec_r.clusters))
+        P_f_avg = P_acc / float(fourier_port_avg_seeds)
+        dt = time.perf_counter() - t0
+        rows.append(
+            evaluate_community_kernel(
+                name=f"Fourier DTQW (port-avg, {fourier_port_avg_seeds}s)",
+                matrix=P_f_avg,
+                graph=graph,
+                runtime_sec=dt,
+                distinct_eigenvalues=int(round(float(np.mean(distinct_list)))),
+                hilbert_dim=dim_f,
+                seed=cluster_seed,
+            )
+        )
+
+    # 3 & 4. Weighted Phase-Grover sweep (includes theta=pi == Weighted Grover / Szegedy)
+    phase_sweep: list[tuple[float, KernelBenchmarkRow]] = []
+    grover_row: KernelBenchmarkRow | None = None
+    for theta in phase_thetas:
+        t0 = time.perf_counter()
+        U_p, _, _, sp_p = build_evolution_operator(
+            graph, coin="weighted_phase_grover", phase_theta=float(theta)
+        )
+        spec_p = spectral_decomposition_unitary(U_p, deg_tol=deg_tol)
+        P_p = infinite_time_average(
+            U_p, sp_p, init=init, normalization=normalization, deg_tol=deg_tol, spectrum=spec_p, graph=graph
+        )
+        dt = time.perf_counter() - t0
+        deg_p = eigenvalue_degeneracy_summary(U_p, deg_tol=deg_tol, spectrum=spec_p)
+        row_p = evaluate_community_kernel(
+            name=f"Phase-Grover (theta={theta / np.pi:.2f}pi)",
+            matrix=P_p,
+            graph=graph,
+            runtime_sec=dt,
+            distinct_eigenvalues=deg_p.num_distinct,
+            hilbert_dim=deg_p.dim,
+            seed=cluster_seed,
+            extra={"theta": float(theta)},
+        )
+        phase_sweep.append((float(theta), row_p))
+        if np.isclose(theta, np.pi, atol=1e-9):
+            grover_row = KernelBenchmarkRow(
+                name="Weighted Grover (Szegedy, pi)",
+                ari_spectral=row_p.ari_spectral,
+                nmi_spectral=row_p.nmi_spectral,
+                ari_louvain=row_p.ari_louvain,
+                nmi_louvain=row_p.nmi_louvain,
+                louvain_num_clusters=row_p.louvain_num_clusters,
+                offdiag_contrast_ratio=row_p.offdiag_contrast_ratio,
+                self_localization_ratio=row_p.self_localization_ratio,
+                distinct_eigenvalues=row_p.distinct_eigenvalues,
+                hilbert_dim=row_p.hilbert_dim,
+                runtime_sec=row_p.runtime_sec,
+                matrix=row_p.matrix,
+                extra={"theta": float(np.pi)},
+            )
+
+    if grover_row is None:
+        t0 = time.perf_counter()
+        U_g, _, _, sp_g = build_evolution_operator(graph, coin="weighted_grover")
+        spec_g = spectral_decomposition_unitary(U_g, deg_tol=deg_tol)
+        P_g = infinite_time_average(
+            U_g, sp_g, init=init, normalization=normalization, deg_tol=deg_tol, spectrum=spec_g, graph=graph
+        )
+        dt = time.perf_counter() - t0
+        deg_g = eigenvalue_degeneracy_summary(U_g, deg_tol=deg_tol, spectrum=spec_g)
+        grover_row = evaluate_community_kernel(
+            name="Weighted Grover (Szegedy, pi)",
+            matrix=P_g,
+            graph=graph,
+            runtime_sec=dt,
+            distinct_eigenvalues=deg_g.num_distinct,
+            hilbert_dim=deg_g.dim,
+            seed=cluster_seed,
+            extra={"theta": float(np.pi)},
+        )
+
+    rows.append(grover_row)
+
+    # Best Phase-Grover across sweep (rank by spectral ARI, tie-break by NMI then off-diag contrast)
+    best_theta, best_pg = max(
+        phase_sweep,
+        key=lambda item: (item[1].ari_spectral, item[1].nmi_spectral, item[1].offdiag_contrast_ratio),
+    )
+    rows.append(
+        KernelBenchmarkRow(
+            name=f"Phase-Grover (best={best_theta / np.pi:.2f}pi)",
+            ari_spectral=best_pg.ari_spectral,
+            nmi_spectral=best_pg.nmi_spectral,
+            ari_louvain=best_pg.ari_louvain,
+            nmi_louvain=best_pg.nmi_louvain,
+            louvain_num_clusters=best_pg.louvain_num_clusters,
+            offdiag_contrast_ratio=best_pg.offdiag_contrast_ratio,
+            self_localization_ratio=best_pg.self_localization_ratio,
+            distinct_eigenvalues=best_pg.distinct_eigenvalues,
+            hilbert_dim=best_pg.hilbert_dim,
+            runtime_sec=best_pg.runtime_sec,
+            matrix=best_pg.matrix,
+            extra={"theta": float(best_theta)},
+        )
+    )
+
+    # 5. Classical RW (weighted) at fixed T and tuned best-T
+    crw_sweep: list[tuple[int, KernelBenchmarkRow]] = []
+    crw_fixed_row: KernelBenchmarkRow | None = None
+    all_Ts = sorted(set(list(crw_T_grid) + [crw_fixed_T]))
+    for T in all_Ts:
+        t0 = time.perf_counter()
+        P_crw = classical_rw_finite_average(
+            graph=graph, T=int(T), normalization=normalization, use_edge_weights=True
+        )
+        dt = time.perf_counter() - t0
+        row_c = evaluate_community_kernel(
+            name=f"Classical RW (T={T})",
+            matrix=P_crw,
+            graph=graph,
+            runtime_sec=dt,
+            distinct_eigenvalues=None,
+            hilbert_dim=None,
+            seed=cluster_seed,
+            extra={"T": float(T)},
+        )
+        if T in crw_T_grid:
+            crw_sweep.append((int(T), row_c))
+        if T == crw_fixed_T:
+            crw_fixed_row = row_c
+
+    assert crw_fixed_row is not None
+    rows.append(crw_fixed_row)
+
+    best_T, best_crw = max(
+        crw_sweep,
+        key=lambda item: (item[1].ari_spectral, item[1].nmi_spectral, item[1].offdiag_contrast_ratio),
+    )
+    rows.append(
+        KernelBenchmarkRow(
+            name=f"Classical RW (best T={best_T})",
+            ari_spectral=best_crw.ari_spectral,
+            nmi_spectral=best_crw.nmi_spectral,
+            ari_louvain=best_crw.ari_louvain,
+            nmi_louvain=best_crw.nmi_louvain,
+            louvain_num_clusters=best_crw.louvain_num_clusters,
+            offdiag_contrast_ratio=best_crw.offdiag_contrast_ratio,
+            self_localization_ratio=best_crw.self_localization_ratio,
+            distinct_eigenvalues=None,
+            hilbert_dim=None,
+            runtime_sec=best_crw.runtime_sec,
+            matrix=best_crw.matrix,
+            extra={"T": float(best_T)},
+        )
+    )
+
+    # 6. Direct Classical Baselines on W (Spectral Clustering & Louvain directly on W)
+    t0 = time.perf_counter()
+    W_direct = graph.weights.copy()
+    np.fill_diagonal(W_direct, 0.0)
+    dt = time.perf_counter() - t0
+    rows.append(
+        evaluate_community_kernel(
+            name="Direct Baseline on W",
+            matrix=W_direct,
+            graph=graph,
+            runtime_sec=dt,
+            distinct_eigenvalues=None,
+            hilbert_dim=None,
+            seed=cluster_seed,
+        )
+    )
+
+    by_name = {r.name: r for r in rows}
+    return {
+        "rows": rows,
+        "phase_sweep": phase_sweep,
+        "crw_sweep": crw_sweep,
+        "by_name": by_name,
+    }

@@ -32,7 +32,7 @@ import numpy as np
 
 from dtqw.graph import CommunityGraph
 
-CoinType = Literal["fourier", "grover", "weighted_grover"]
+CoinType = Literal["fourier", "grover", "weighted_grover", "weighted_phase_grover"]
 CustomCoinFn = Callable[[int, int, np.ndarray], np.ndarray]
 
 
@@ -123,22 +123,58 @@ def grover_coin(degree: int, weights: np.ndarray | None = None) -> np.ndarray:
     return 2.0 * np.outer(amp, amp.conj()) - np.eye(degree, dtype=np.complex128)
 
 
+def weighted_phase_grover_coin(
+    degree: int,
+    weights: np.ndarray | None = None,
+    theta: float = np.pi,
+) -> np.ndarray:
+    """Construct the generalized weighted Phase-Grover coin on a k-dimensional node space.
+
+    For positive incident weights ``w_a > 0`` with node strength ``s = sum_a w_a`` and
+    normalized weight vector ``|w>_a = sqrt(w_a / s)``:
+
+        C^{(w)}(theta) = (1 - exp(i * theta)) |w><w| - I_k,   theta in (0, 2*pi).
+
+    Properties:
+      * Strictly unitary (``C^H C = I_k``) for all real ``theta``.
+      * Invariant under arbitrary port permutations.
+      * Reduces identically to standard Weighted Grover (Szegedy) ``2|w><w| - I_k``
+        at ``theta = pi`` (since ``1 - exp(i*pi) = 2``).
+    """
+    if degree <= 0:
+        raise ValueError(f"degree must be >= 1, got {degree}.")
+    if weights is None:
+        amp = np.ones(degree, dtype=np.complex128) / np.sqrt(degree)
+    else:
+        w = np.asarray(weights, dtype=float)
+        if w.shape != (degree,) or np.any(w <= 0.0):
+            raise ValueError("weights must be a 1D strictly positive array of length `degree`.")
+        amp = np.sqrt(w / np.sum(w)).astype(np.complex128)
+
+    coeff = 1.0 - np.exp(1j * float(theta))
+    return coeff * np.outer(amp, amp.conj()) - np.eye(degree, dtype=np.complex128)
+
+
 def build_coin_operator(
     graph: CommunityGraph,
     space: HilbertSpace,
     coin: CoinType = "fourier",
     custom_coin_fn: CustomCoinFn | None = None,
     fourier_phase: float = 2.0 * np.pi,
+    phase_theta: float = np.pi,
 ) -> np.ndarray:
     """Build the D x D block-diagonal coin operator C = C_0 (+) ... (+) C_{N-1}.
 
     Args:
         graph: Input ``CommunityGraph`` (supplies port order and optional edge weights).
         space: Precomputed ``HilbertSpace`` for ``graph``.
-        coin: One of ``"fourier"``, ``"grover"``, or ``"weighted_grover"``.
+        coin: One of ``"fourier"``, ``"grover"``, ``"weighted_grover"``, or
+            ``"weighted_phase_grover"``.
         custom_coin_fn: Optional hook ``fn(node_idx, degree, edge_weights) -> (k, k) unitary``
             overriding ``coin`` (useful for custom coins, phase disorder, or weighted models).
         fourier_phase: Phase angle theta in Mukai Eq. (10); defaults to 2*pi.
+        phase_theta: Phase angle theta in ``(0, 2*pi)`` for ``"weighted_phase_grover"``
+            (defaults to ``pi``, reducing to standard Weighted Grover).
 
     Returns:
         Complex128 unitary matrix of shape ``(D, D)``.
@@ -158,6 +194,8 @@ def build_coin_operator(
             block = grover_coin(k_i, weights=None)
         elif coin == "weighted_grover":
             block = grover_coin(k_i, weights=nbr_weights)
+        elif coin == "weighted_phase_grover":
+            block = weighted_phase_grover_coin(k_i, weights=nbr_weights, theta=phase_theta)
         else:
             raise ValueError(f"Unsupported coin type: {coin!r}")
 
@@ -182,6 +220,7 @@ def build_evolution_operator(
     coin: CoinType = "fourier",
     custom_coin_fn: CustomCoinFn | None = None,
     fourier_phase: float = 2.0 * np.pi,
+    phase_theta: float = np.pi,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, HilbertSpace]:
     """Construct (U, S, C, space) where U = S @ C is the one-step DTQW unitary."""
     space = build_hilbert_space(graph)
@@ -191,6 +230,7 @@ def build_evolution_operator(
         coin=coin,
         custom_coin_fn=custom_coin_fn,
         fourier_phase=fourier_phase,
+        phase_theta=phase_theta,
     )
     S = build_shift_operator(space)
     U = S @ C

@@ -390,6 +390,42 @@ def infinite_time_average(
     for comparison.
     """
     spec = spectral_decomposition_unitary(U, deg_tol=deg_tol) if spectrum is None else spectrum
+
+    # Fast, low-memory exact block-projector path for incoherent port initialization (Mukai Eq. 13).
+    if init == "incoherent_ports" and custom_init_fn is None:
+        Q = spec.eigenvectors
+        N = space.num_nodes
+        starts = np.array([sl.start for sl in space.node_slices], dtype=int)
+        acc = np.zeros((N, N), dtype=float)
+
+        if naive_nondegenerate:
+            M = np.add.reduceat(np.abs(Q) ** 2, starts, axis=0)
+            acc += M @ M.T
+        else:
+            single_cols: list[int] = []
+            deg_clusters: list[np.ndarray] = []
+            for cluster in spec.clusters:
+                if len(cluster) == 1:
+                    single_cols.append(int(cluster[0]))
+                else:
+                    deg_clusters.append(cluster)
+
+            if single_cols:
+                Q_s = Q[:, single_cols]
+                M_s = np.add.reduceat(np.abs(Q_s) ** 2, starts, axis=0)
+                acc += M_s @ M_s.T
+
+            for cluster in deg_clusters:
+                Q_c = Q[:, cluster]
+                Pi_c = Q_c @ Q_c.conj().T
+                abs2 = np.abs(Pi_c) ** 2
+                block_sum = np.add.reduceat(np.add.reduceat(abs2, starts, axis=0), starts, axis=1)
+                acc += block_sum
+
+        P_raw = acc / space.degrees[:, np.newaxis].astype(float)
+        P_raw = np.clip(P_raw, 0.0, None)
+        return normalize_transition_matrix(P_raw, space.degrees, normalization=normalization)
+
     G_all, R_all = _node_eigenbasis_operators(
         spectrum=spec, space=space, init=init, graph=graph, custom_init_fn=custom_init_fn
     )
