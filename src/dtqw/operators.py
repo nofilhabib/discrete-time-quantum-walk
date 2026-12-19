@@ -1,0 +1,197 @@
+"""Hilbert space construction, coin operators, and flip-flop shift operator on irregular graphs.
+
+Hilbert space convention (Mukai & Hatano, Phys. Rev. Research 2, 023378, 2020, Sec. II):
+---------------------------------------------------------------------------------------
+On an undirected graph G = (V, E) with N vertices and vertex degrees k_i = deg(i), the
+total Hilbert space is the direct sum of local node spaces:
+
+    H = H_0 (+) H_1 (+) ... (+) H_{N-1},   dim(H_i) = k_i,   D = dim(H) = sum_i k_i = 2|E|.
+
+No zero-padding is used for irregular vertex degrees: each vertex i has a local coin space
+H_i of exact dimension k_i, spanned by the directed-edge ("port") basis states
+
+    |i -> j_0>, |i -> j_1>, ..., |i -> j_{k_i - 1}>
+
+ordered according to ``graph.ports[i]``. Basis indices are packed contiguously per node,
+so ``space.node_slices[i]`` slices the k_i basis components belonging to node i.
+
+Operators:
+  * Coin operator C = (+) C_i acts block-diagonally on each H_i (Fourier, Grover,
+    weighted Grover, or user-supplied coin factory).
+  * Flip-flop shift operator S maps |i -> j> |-> |j -> i> across every edge (i, j).
+    This handles arbitrary irregular degrees and dangling bonds (degree-1 nodes) cleanly.
+  * One-step unitary time evolution is U = S @ C.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable, Literal
+
+import numpy as np
+
+from dtqw.graph import CommunityGraph
+
+CoinType = Literal["fourier", "grover", "weighted_grover"]
+CustomCoinFn = Callable[[int, int, np.ndarray], np.ndarray]
+
+
+@dataclass(frozen=True)
+class HilbertSpace:
+    """Index layout for the arc-based Hilbert space H = (+)_i H_i."""
+
+    num_nodes: int
+    dim: int
+    degrees: np.ndarray
+    node_slices: tuple[slice, ...]
+    arcs: tuple[tuple[int, int], ...]
+    arc_to_index: dict[tuple[int, int], int]
+
+    def node_indices(self, node: int) -> range:
+        sl = self.node_slices[node]
+        return range(sl.start, sl.stop)
+
+
+def build_hilbert_space(graph: CommunityGraph) -> HilbertSpace:
+    """Build the contiguous node-x-port Hilbert space index map for ``graph``."""
+    arcs: list[tuple[int, int]] = []
+    arc_to_index: dict[tuple[int, int], int] = {}
+    node_slices: list[slice] = []
+    degrees = np.zeros(graph.num_nodes, dtype=int)
+
+    offset = 0
+    for i in range(graph.num_nodes):
+        nbrs = graph.ports[i]
+        k_i = len(nbrs)
+        if k_i == 0:
+            raise ValueError(
+                f"Isolated node {i} (1-based {i + 1}) has degree 0; DTQW requires k_i >= 1."
+            )
+        degrees[i] = k_i
+        node_slices.append(slice(offset, offset + k_i))
+        for j in nbrs:
+            arc_to_index[(i, j)] = len(arcs)
+            arcs.append((i, j))
+        offset += k_i
+
+    return HilbertSpace(
+        num_nodes=graph.num_nodes,
+        dim=offset,
+        degrees=degrees,
+        node_slices=tuple(node_slices),
+        arcs=tuple(arcs),
+        arc_to_index=arc_to_index,
+    )
+
+
+def fourier_coin(degree: int, phase: float = 2.0 * np.pi) -> np.ndarray:
+    """Construct the k x k discrete Fourier transform (DFT) coin matrix (Mukai Eq. 10).
+
+    Entry (a, b) is ``(1 / sqrt(k)) * exp(i * phase * a * b / k)`` for ``0 <= a, b < k``.
+    Note that because rows/columns are indexed by the port order ``graph.ports[i]``,
+    permuting a node's neighbor ordering changes the Fourier walk dynamics.
+    """
+    if degree <= 0:
+        raise ValueError(f"degree must be >= 1, got {degree}.")
+    idx = np.arange(degree, dtype=float)
+    angles = (phase / degree) * np.outer(idx, idx)
+    return np.exp(1j * angles) / np.sqrt(degree)
+
+
+def grover_coin(degree: int, weights: np.ndarray | None = None) -> np.ndarray:
+    """Construct the k x k Grover diffusion coin (Mukai Eq. 11) or its weighted generalization.
+
+    Unweighted (``weights is None``):
+        C^G_{a, b} = 2 / k - delta_{a, b} = 2 |u><u| - I_k,   |u> = (1/sqrt(k)) (1, ..., 1)^T.
+
+    Weighted (``weights`` positive array of length k):
+        C^G(w) = 2 |w><w| - I_k,   |w>_a = sqrt(w_a / sum_b w_b).
+
+    Both forms are unitary, Hermitian, and invariant under port permutations.
+    """
+    if degree <= 0:
+        raise ValueError(f"degree must be >= 1, got {degree}.")
+    if weights is None:
+        return (2.0 / degree) * np.ones((degree, degree), dtype=np.complex128) - np.eye(
+            degree, dtype=np.complex128
+        )
+
+    w = np.asarray(weights, dtype=float)
+    if w.shape != (degree,) or np.any(w <= 0.0):
+        raise ValueError("weights must be a 1D strictly positive array of length `degree`.")
+    amp = np.sqrt(w / np.sum(w)).astype(np.complex128)
+    return 2.0 * np.outer(amp, amp.conj()) - np.eye(degree, dtype=np.complex128)
+
+
+def build_coin_operator(
+    graph: CommunityGraph,
+    space: HilbertSpace,
+    coin: CoinType = "fourier",
+    custom_coin_fn: CustomCoinFn | None = None,
+    fourier_phase: float = 2.0 * np.pi,
+) -> np.ndarray:
+    """Build the D x D block-diagonal coin operator C = C_0 (+) ... (+) C_{N-1}.
+
+    Args:
+        graph: Input ``CommunityGraph`` (supplies port order and optional edge weights).
+        space: Precomputed ``HilbertSpace`` for ``graph``.
+        coin: One of ``"fourier"``, ``"grover"``, or ``"weighted_grover"``.
+        custom_coin_fn: Optional hook ``fn(node_idx, degree, edge_weights) -> (k, k) unitary``
+            overriding ``coin`` (useful for custom coins, phase disorder, or weighted models).
+        fourier_phase: Phase angle theta in Mukai Eq. (10); defaults to 2*pi.
+
+    Returns:
+        Complex128 unitary matrix of shape ``(D, D)``.
+    """
+    C = np.zeros((space.dim, space.dim), dtype=np.complex128)
+
+    for i in range(space.num_nodes):
+        sl = space.node_slices[i]
+        k_i = int(space.degrees[i])
+        nbr_weights = np.array([graph.weights[i, j] for j in graph.ports[i]], dtype=float)
+
+        if custom_coin_fn is not None:
+            block = np.asarray(custom_coin_fn(i, k_i, nbr_weights), dtype=np.complex128)
+        elif coin == "fourier":
+            block = fourier_coin(k_i, phase=fourier_phase)
+        elif coin == "grover":
+            block = grover_coin(k_i, weights=None)
+        elif coin == "weighted_grover":
+            block = grover_coin(k_i, weights=nbr_weights)
+        else:
+            raise ValueError(f"Unsupported coin type: {coin!r}")
+
+        if block.shape != (k_i, k_i):
+            raise ValueError(f"Coin block at node {i} must have shape {(k_i, k_i)}, got {block.shape}.")
+        C[sl, sl] = block
+
+    return C
+
+
+def build_shift_operator(space: HilbertSpace) -> np.ndarray:
+    """Build the D x D flip-flop shift operator S (Mukai Eq. 8): S |i -> j> = |j -> i>."""
+    S = np.zeros((space.dim, space.dim), dtype=np.complex128)
+    for idx, (i, j) in enumerate(space.arcs):
+        rev_idx = space.arc_to_index[(j, i)]
+        S[rev_idx, idx] = 1.0
+    return S
+
+
+def build_evolution_operator(
+    graph: CommunityGraph,
+    coin: CoinType = "fourier",
+    custom_coin_fn: CustomCoinFn | None = None,
+    fourier_phase: float = 2.0 * np.pi,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, HilbertSpace]:
+    """Construct (U, S, C, space) where U = S @ C is the one-step DTQW unitary."""
+    space = build_hilbert_space(graph)
+    C = build_coin_operator(
+        graph=graph,
+        space=space,
+        coin=coin,
+        custom_coin_fn=custom_coin_fn,
+        fourier_phase=fourier_phase,
+    )
+    S = build_shift_operator(space)
+    U = S @ C
+    return U, S, C, space
