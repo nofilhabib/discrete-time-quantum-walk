@@ -1080,3 +1080,274 @@ def plot_multiscale_heatmaps(
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
+
+
+def _annotate_13f_group_axes(
+    ax: plt.Axes,
+    graph: CommunityGraph,
+    show_ylabel: bool = True,
+    show_xlabel: bool = True,
+) -> None:
+    """Draw crowd-group dividers and centered short group labels on a Stock-Stock 13F heatmap."""
+    N = graph.num_nodes
+    comm = graph.node_to_community
+    boundaries = [idx - 0.5 for idx in range(1, N) if comm[idx] != comm[idx - 1]]
+    for b in boundaries:
+        ax.axhline(b, color="white", lw=1.2, ls="--", alpha=0.9)
+        ax.axvline(b, color="white", lw=1.2, ls="--", alpha=0.9)
+
+    centers: list[float] = []
+    labels: list[str] = []
+    short_map = {
+        "Index_Core": "Index\nCore",
+        "Biotech_Clique": "Biotech",
+        "Tech_Growth_Clique": "Tech/\nTiger",
+        "Value_Activist_Clique": "Value/\nActiv.",
+    }
+    for cid, nodes in sorted(graph.communities.items()):
+        if not nodes:
+            continue
+        centers.append(0.5 * (nodes[0] + nodes[-1]))
+        raw = (
+            graph.community_names.get(cid, f"G{cid}")
+            if graph.community_names is not None
+            else f"G{cid}"
+        )
+        labels.append(short_map.get(raw, raw))
+
+    if show_xlabel:
+        ax.set_xticks(centers)
+        ax.set_xticklabels(labels, rotation=28, ha="right", fontsize=7.8)
+    else:
+        ax.set_xticks([])
+    if show_ylabel:
+        ax.set_yticks(centers)
+        ax.set_yticklabels(labels, fontsize=7.8)
+    else:
+        ax.set_yticks([])
+
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color("#cbd5e1")
+        spine.set_linewidth(0.8)
+
+
+def plot_sec13f_stock_heatmaps(
+    stage0_panels: Sequence[tuple[str, np.ndarray]],
+    stage1_panels: Sequence[tuple[str, np.ndarray]],
+    graph0: CommunityGraph,
+    graph1: CommunityGraph,
+    output_path: str | Path,
+) -> Path:
+    """Plot 2x4 Stock-Stock 13F heatmaps: Stage 0 (Raw) vs. Stage 1 (TF-IDF)."""
+    out = _ensure_parent(output_path)
+    fig, axes = plt.subplots(2, 4, figsize=(18.4, 8.8), constrained_layout=True)
+
+    for row_idx, (stage_lbl, panels, graph) in enumerate(
+        [("Stage 0: Raw Co-Own.", stage0_panels, graph0), ("Stage 1: TF-IDF (gamma=2)", stage1_panels, graph1)]
+    ):
+        for col_idx, (title, mat) in enumerate(panels):
+            ax = axes[row_idx, col_idx]
+            off_vals = mat[~np.eye(mat.shape[0], dtype=bool)]
+            vmax = max(float(np.percentile(off_vals, 99.0)), 1e-6)
+            im = ax.imshow(
+                mat,
+                origin="upper",
+                cmap="viridis",
+                vmin=0.0,
+                vmax=vmax,
+                interpolation="nearest",
+                aspect="equal",
+            )
+            ax.set_title(title, fontweight="bold", fontsize=9.5, pad=6)
+            _annotate_13f_group_axes(
+                ax,
+                graph,
+                show_ylabel=(col_idx == 0),
+                show_xlabel=(row_idx == 1),
+            )
+            if col_idx == 0:
+                ax.set_ylabel(f"{stage_lbl}\nCrowd Group", fontweight="bold", fontsize=9.4)
+            cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
+            cbar.ax.tick_params(labelsize=7.2)
+
+    fig.suptitle(
+        "SEC Form 13F Stock-Stock Co-Ownership Network — Stage 0 (Raw) vs. Stage 1 (TF-IDF)",
+        fontsize=12.8,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_sec13f_multiscale_rw_vs_dtqw(
+    T_values: Sequence[int],
+    crw_series: Mapping[str, np.ndarray],
+    baselines: Mapping[str, Mapping[str, float]],
+    output_path: str | Path,
+) -> Path:
+    """Plot Stock-Stock Stage 1 Per-Group F1, Worst-F1, and Global Metrics vs. Classical RW time T."""
+    out = _ensure_parent(output_path)
+    T_arr = np.asarray(T_values, dtype=float)
+
+    fig, axes = plt.subplots(1, 2, figsize=(15.4, 5.2), constrained_layout=True)
+
+    # Panel (a): Per-Group F1 + Worst-Community F1 vs T
+    ax = axes[0]
+    group_specs = [
+        ("f1_0", "#2563eb", "o", "-", "CRW F1: Index Core"),
+        ("f1_1", "#0d9488", "s", "--", "CRW F1: Biotech Clique"),
+        ("f1_2", "#7c3aed", "^", "-.", "CRW F1: Tech/Tiger Clique"),
+        ("f1_3", "#d97706", "v", ":", "CRW F1: Value/Activist"),
+        ("worst_f1", "#0f172a", "D", "-", "CRW Worst-Group F1"),
+    ]
+    for key, col, marker, ls, lbl in group_specs:
+        if key in crw_series:
+            ax.plot(
+                T_arr,
+                crw_series[key],
+                marker=marker,
+                ls=ls,
+                color=col,
+                lw=2.1 if key == "worst_f1" else 1.6,
+                ms=5.0,
+                label=lbl,
+            )
+
+    for key, col, ls, lbl in [
+        ("Weighted Grover (a=0)", "#c53030", "-", "W. Grover Worst-F1"),
+        ("Lazy Grover (a=0.5)", "#ea580c", "--", "Lazy Grover (0.5) Worst-F1"),
+        ("Fourier (weight_desc)", "#9333ea", ":", "Fourier Worst-F1"),
+        ("Direct on W", "#475569", "-.", "Direct W Worst-F1"),
+    ]:
+        if key in baselines:
+            val = baselines[key]["worst_f1"]
+            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
+
+    ax.set_xscale("log")
+    ax.set_xticks(T_arr)
+    ax.set_xticklabels([str(int(t)) for t in T_arr])
+    ax.set_xlabel("Classical RW stopping time $T$")
+    ax.set_ylabel("Spectral F1 Score (Hungarian-matched)")
+    ax.set_ylim(-0.03, 1.06)
+    ax.set_title("(a) Per-Group & Worst-Group F1 vs. Classical RW Time $T$", fontweight="bold")
+    ax.grid(True, which="both", ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.3, loc="lower left", ncol=2)
+
+    # Panel (b): Global Spectral ARI, Macro F1, and Louvain ARI vs T
+    ax = axes[1]
+    ax.plot(T_arr, crw_series["ari_spectral"], "o-", color="#2b6cb0", lw=2.0, ms=5.2, label="CRW Spectral ARI(T)")
+    ax.plot(T_arr, crw_series["macro_f1"], "s--", color="#0d9488", lw=1.9, ms=4.8, label="CRW Macro F1(T)")
+    ax.plot(T_arr, crw_series["ari_louvain"], "^:", color="#d97706", lw=1.7, ms=4.8, label="CRW Louvain ARI(T)")
+
+    for key, col, ls, lbl in [
+        ("Weighted Grover (a=0)", "#c53030", "-", "W. Grover MacroF1"),
+        ("Lazy Grover (a=0.5)", "#ea580c", "--", "Lazy Grover (0.5) MacroF1"),
+        ("Fourier (weight_desc)", "#7c3aed", ":", "Fourier MacroF1"),
+        ("Direct on W", "#334155", "-.", "Direct W MacroF1"),
+    ]:
+        if key in baselines:
+            val = baselines[key]["macro_f1"]
+            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
+
+    ax.set_xscale("log")
+    ax.set_xticks(T_arr)
+    ax.set_xticklabels([str(int(t)) for t in T_arr])
+    ax.set_xlabel("Classical RW stopping time $T$")
+    ax.set_ylabel("Score")
+    ax.set_ylim(-0.03, 1.06)
+    ax.set_title("(b) Global ARI & Macro-F1 vs. Classical RW Time $T$", fontweight="bold")
+    ax.grid(True, which="both", ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.6, loc="center right")
+
+    fig.suptitle(
+        "SEC Form 13F Stock-Stock (Stage 1 TF-IDF) — Multiscale Crowded-Trade Recovery: DTQW $\\bar{P}(\\infty)$ vs. CRW($T$)",
+        fontsize=12.0,
+        fontweight="bold",
+        y=1.03,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_sec13f_manager_benchmark(
+    P_grover: np.ndarray,
+    graph: CommunityGraph,
+    model_rows: Sequence[tuple[str, Mapping[str, float]]],
+    output_path: str | Path,
+) -> Path:
+    """Plot Manager-Manager Weighted Grover heatmap alongside ARI/MacroF1 benchmark bars."""
+    out = _ensure_parent(output_path)
+    fig, axes = plt.subplots(1, 2, figsize=(15.4, 6.4), constrained_layout=True, gridspec_kw={"width_ratios": [1.15, 1.0]})
+
+    # Panel (a): Manager-Manager Weighted Grover P_bar(inf) heatmap
+    ax = axes[0]
+    off_vals = P_grover[~np.eye(P_grover.shape[0], dtype=bool)]
+    vmax = max(float(np.percentile(off_vals, 98.5)), 1e-6)
+    im = ax.imshow(
+        P_grover,
+        origin="upper",
+        cmap="viridis",
+        vmin=0.0,
+        vmax=vmax,
+        interpolation="nearest",
+        aspect="equal",
+    )
+    N = graph.num_nodes
+    comm = graph.node_to_community
+    boundaries = [idx - 0.5 for idx in range(1, N) if comm[idx] != comm[idx - 1]]
+    for b in boundaries:
+        ax.axhline(b, color="white", lw=1.3, ls="--", alpha=0.9)
+        ax.axvline(b, color="white", lw=1.3, ls="--", alpha=0.9)
+
+    names = list(graph.node_names) if graph.node_names is not None else [str(i + 1) for i in range(N)]
+    ticks = np.arange(N)
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(names, rotation=55, ha="right", fontsize=7.2)
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(names, fontsize=7.4)
+    ax.set_title("(a) Manager-Manager Weighted Grover $\\bar{P}(\\infty)$ (TF-IDF)", fontweight="bold", pad=8)
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color("#cbd5e1")
+        spine.set_linewidth(0.8)
+    cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
+    cbar.set_label("$\\bar{P}(i \\to l)$")
+
+    # Panel (b): Side-by-side ARI, Macro-F1, and Louvain ARI bar chart
+    ax = axes[1]
+    labels = [name for name, _ in model_rows]
+    y = np.arange(len(labels))
+    h = 0.25
+
+    ari_s = [m["ari_spectral"] for _, m in model_rows]
+    mac_f1 = [m["macro_f1"] for _, m in model_rows]
+    ari_l = [m["ari_louvain"] for _, m in model_rows]
+
+    ax.barh(y - h, ari_s, height=h, color="#2b6cb0", label="Spectral ARI (K=5)")
+    ax.barh(y, mac_f1, height=h, color="#0d9488", label="Spectral Macro-F1")
+    ax.barh(y + h, ari_l, height=h, color="#d97706", label="Louvain ARI (unsup.)")
+
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels, fontsize=8.4)
+    ax.invert_yaxis()
+    ax.set_xlim(0.0, 1.12)
+    ax.set_xlabel("Score")
+    ax.set_title("(b) 5-Archetype Manager Recovery Across Models", fontweight="bold", pad=8)
+    ax.grid(True, axis="x", ls=":", color="#e2e8f0")
+    for yi, val in zip(y - h, ari_s):
+        ax.text(min(val + 0.015, 1.04), yi, f"{val:.2f}", va="center", fontsize=7.4, color="#1e3a8a")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=8.0, loc="lower right")
+
+    fig.suptitle(
+        "SEC Form 13F Institutional Manager-Manager Portfolio Overlap Benchmark (5 Archetypes)",
+        fontsize=12.4,
+        fontweight="bold",
+        y=1.03,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out

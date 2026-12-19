@@ -151,4 +151,27 @@ Two targeted follow-up experiments (`scripts/run_self_loop_sweep.py` and `script
 - **Exact Louvain Pareto trade-off:** At default `resolution = 1.0`, Louvain over-splits the long 40-node sparse ring on both Direct $W$ (`#Louv = 6.5`), short-$T$ CRW (`#Louv = 5.8`), and Weighted Grover (`#Louv = 5.2`, `ARI(Louv) = 0.401`), though Weighted Grover still achieves the highest `Louv MacroF1` (`0.850` weighted / `0.858` unweighted). Conversely, long-$T$ CRW ($T = 100$) achieves high global `ARI(Louv) = 0.802` *only* by smoothing the 40-node ring together at the cost of erasing the 5-node cluster (`#Louv = 2.3`, `Louv MacroF1 = 0.597`).
 - **Role of lazy self-loops on unweighted multiscale topology:** On the harder **unweighted** multiscale graph, `Lazy Grover (alpha=0.5)` actually improves over standard Grover (`ARI: 0.771 → 0.801`, `F1(40): 0.868 → 0.898`, `WorstF1: 0.728 → 0.738`), whereas on the weighted version $\alpha = 0$ is already optimal (`0.925`).
 
+---
+
+## 10. Real-World SEC EDGAR Form 13F Institutional Co-Ownership Benchmark
+
+Using live Form `13F-HR` long common-equity filings across **25 curated institutional managers** in 5 strategy archetypes (`34,530` positions, `9,033` unique CUSIPs, cached in `data/sec_13f_holdings.csv`, `scripts/run_13f_benchmark.py`), we tested a multiscale stock-stock co-ownership universe ($N = 82$: `44 Index_Core`, `14 Biotech_Clique`, `14 Tech_Growth_Clique`, `10 Value_Activist_Clique`) and a 25-manager portfolio overlap network.
+
+### Q1. Does TF-IDF weighting on 13F filings act as the structural analogue to market-mode removal on correlation graphs?
+- **Only partially — with an illuminating structural twist.**
+  - Manager-breadth IDF ($\text{idf}_m = \log(1 + S_{\text{total}}/\text{breadth}_m)$) cuts Passive Giants' squared-energy share by **25×** (`0.046 → 0.0018`), increases Weighted Grover off-diagonal contrast (`3.06 → 3.35`), and sharpens Weighted Grover's Biotech crowded-trade purity (`F1(Biotech): 0.875 → 0.923`, 12/12 pure biotech cluster).
+  - **However**, unlike market-mode removal on return correlations (which cleanly separates all 6 GICS sectors), down-weighting Passive Giants on 13F holdings *reduces* global `Index_Core` cohesion (`F1(Index): 0.646 → 0.581`, global Spectral ARI `0.289 → 0.222–0.263`). Why? In raw co-ownership, Vanguard/BlackRock/State Street are the exact universal holders that glue the 44 mega-cap `Index_Core` stocks together; once TF-IDF strips them out, mega-caps split according to their largest active hedge-fund owners (e.g., Berkshire Hathaway pulls `KO`, `V`, `AXP` into `Value_Activist_Clique`, while Tiger Cubs pull `AMZN`, `JPM`, `LRCX`, `LLY` into `Tech_Growth_Clique`).
+
+### Q2. On real SEC 13F data, does Weighted Grover $\bar{P}(\infty)$ beat Classical RW, Fourier, and Direct $W$?
+- **On the single truly disjoint specialist clique (`Biotech_Clique`), YES — on overlapping multi-style cliques, NO (Classical RW & Direct $W$ edge ahead on global Macro-F1):**
+  - **Where Weighted Grover wins:** On Stage 1 TF-IDF, Weighted Grover ($\alpha = 0$ and Lazy $\alpha = 0.5$) achieves the **highest `F1(Biotech) = 0.923`** (12/12 pure biotech crowded trades, zero index contamination), beating every fixed-$T$ Classical RW (`0.875`, size 18 with 4 non-biotech stocks), Fourier (`0.875`), and Direct $W$ (`0.875`). It also retains ~2.4× higher off-diagonal contrast than Fourier (`3.35` vs. `1.38`).
+  - **Where Classical RW / Direct $W$ win:** Because `Tech_Growth_Clique` and `Value_Activist_Clique` share heavy real-world mega-cap overlap with `Index_Core` (rather than forming topologically disjoint cliques like synthetic `[5, 15, 40]`), Weighted Grover's strong local localization (`SelfLoc = 24.9`) fragments `Tech_Growth_Clique` (`F1 = 0.474`, `MacroF1 = 0.626`), whereas Classical RW at `T = 40` and Direct Spectral on $W$ achieve `F1(Tech) = 0.667`, `WorstF1 = 0.581`, `MacroF1 = 0.678`.
+  - **Manager-Manager (25 filers, 5 archetypes):** All models recover the same clean core structure (`ARI(Spec) = 0.302–0.323`), with `Direct on W` (`Louv ARI = 0.510`, `MacroF1 = 0.692`) and `Classical RW (T=3)` (`MacroF1 = 0.692`) slightly ahead of Weighted Grover (`MacroF1 = 0.639`, `Lazy Grover = 0.648`). Visually (`outputs/sec13f_manager_benchmark.png`), Weighted Grover isolates **Biotech Specialists (5/5)** and **Multi-Strat Pod Shops (`Citadel`, `D.E. Shaw`, `Millennium`)** cleanly, while `Tiger Cubs` and `Value/Activist` funds overlap genuinely across shared mega-cap compounders (`Lone Pine ↔ Baupost`, `Pershing Square ↔ Akre/Baupost`).
+
+### Q3. Concrete Real-World Crowded-Trade Cliques Detected
+- **Biotech Specialist Crowded Trades** (12/12 pure in Weighted Grover Stage 1): `INSMED INC`, `CELCUITY INC`, `SPYRE THERAPEUTICS INC`, `KODIAK SCIENCES INC`, `REVOLUTION MEDICINES INC` (plus `RHYTHM PHARMACEUTICALS INC`, `PROTAGONIST THERAPEUTICS INC` in CRW).
+- **Concentrated Value / Activist Cluster** (10/10 Value/Activist stocks captured alongside Berkshire mega-cap anchors): `KKR & CO INC`, `MOODYS CORP`, `AMERICAN EXPRESS CO`, `RESTAURANT BRANDS INTL INC`, `BROOKFIELD CORP`, `LIVE NATION ENTERTAINMENT`, `CAPITAL ONE FINL CORP`, `SALESFORCE INC`, `LIBERTY LIVE HOLDINGS` (pulling Berkshire holdings `VISA INC`, `COCA COLA CO`, `AMAZON COM INC`).
+- **Tech / Tiger-Cub Growth Cluster:** `CARVANA CO`, `SEA LTD`, `NU HLDGS LTD`, `THERMO FISHER SCIENTIFIC INC`, `DANAHER CORP` (blended with large Tiger-Cub positions in `LAM RESEARCH`, `UNITEDHEALTH`, `ELI LILLY`, `JPMORGAN`, `MORGAN STANLEY`).
+
+
 

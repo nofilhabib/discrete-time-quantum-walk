@@ -43,6 +43,17 @@ from dtqw.metrics import (
     run_port_ordering_sweep,
 )
 from dtqw.multiscale import build_multiscale_network
+from dtqw.sec13f import (
+    ARCHETYPE_ORDER,
+    CROWD_GROUP_ORDER,
+    CURATED_13F_FILERS,
+    FilerSpec,
+    build_13f_manager_graph,
+    build_13f_stock_graphs,
+    load_or_download_13f_holdings,
+    parse_13f_infotable_xml,
+    select_curated_crowded_stock_universe,
+)
 from dtqw.operators import (
     HilbertSpace,
     build_coin_operator,
