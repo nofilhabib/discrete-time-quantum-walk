@@ -8,6 +8,7 @@ from typing import Sequence
 
 import networkx as nx
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 from sklearn.cluster import SpectralClustering
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
@@ -790,3 +791,92 @@ def benchmark_weighted_network(
         "crw_sweep": crw_sweep,
         "by_name": by_name,
     }
+
+
+# ---------------------------------------------------------------------------
+# Per-community F1 (Hungarian matching) & per-community block contrast
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PerCommunityF1Result:
+    """Optimal one-to-one Hungarian-matched F1 scores per ground-truth community."""
+
+    per_community_f1: dict[int, float]
+    macro_f1: float
+    worst_f1: float
+    matched_pred_cluster: dict[int, int | None]
+
+
+def per_community_f1_hungarian(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+) -> PerCommunityF1Result:
+    """Compute per-community F1 via optimal Hungarian assignment between true and predicted labels.
+
+    Handles both ``K_pred == C`` (Spectral Clustering) and ``K_pred != C`` (Louvain).
+    Any ground-truth community that cannot be matched (when ``K_pred < C``) receives F1 = 0.0.
+    """
+    yt = np.asarray(y_true, dtype=int)
+    yp = np.asarray(y_pred, dtype=int)
+    if yt.shape != yp.shape:
+        raise ValueError(f"y_true and y_pred must have the same shape, got {yt.shape} vs {yp.shape}.")
+
+    true_ids = [int(c) for c in np.unique(yt)]
+    pred_ids = [int(k) for k in np.unique(yp)]
+    C = len(true_ids)
+    K = len(pred_ids)
+
+    f1_mat = np.zeros((C, K), dtype=float)
+    for r, c in enumerate(true_ids):
+        mask_c = yt == c
+        size_c = int(np.sum(mask_c))
+        for col, k in enumerate(pred_ids):
+            mask_k = yp == k
+            size_k = int(np.sum(mask_k))
+            tp = int(np.sum(mask_c & mask_k))
+            denom = size_c + size_k
+            f1_mat[r, col] = (2.0 * tp / denom) if denom > 0 else 0.0
+
+    row_ind, col_ind = linear_sum_assignment(-f1_mat)
+    per_f1: dict[int, float] = {c: 0.0 for c in true_ids}
+    matched: dict[int, int | None] = {c: None for c in true_ids}
+    for r, col in zip(row_ind, col_ind):
+        c = true_ids[int(r)]
+        per_f1[c] = float(f1_mat[int(r), int(col)])
+        matched[c] = pred_ids[int(col)]
+
+    vals = list(per_f1.values())
+    return PerCommunityF1Result(
+        per_community_f1=per_f1,
+        macro_f1=float(np.mean(vals)),
+        worst_f1=float(np.min(vals)),
+        matched_pred_cluster=matched,
+    )
+
+
+def per_community_block_contrast(
+    P: np.ndarray,
+    graph: CommunityGraph,
+) -> dict[int, float]:
+    """Compute off-diagonal intra-vs-inter block contrast separately for each community.
+
+    For community ``c``:
+        ``contrast[c] = mean(P[i, l] for i, l in C_c, i != l) / mean(P[i, l] for i in C_c, l not in C_c)``.
+    """
+    mat = np.asarray(P, dtype=float)
+    N = graph.num_nodes
+    if mat.shape != (N, N):
+        raise ValueError(f"Expected P of shape {(N, N)}, got {mat.shape}.")
+
+    comm = graph.node_to_community
+    diag = np.eye(N, dtype=bool)
+    out: dict[int, float] = {}
+    for cid in sorted(graph.communities.keys()):
+        in_c = comm == cid
+        intra_off = np.outer(in_c, in_c) & (~diag)
+        inter = np.outer(in_c, ~in_c)
+        intra_mean = float(np.mean(mat[intra_off])) if np.any(intra_off) else 0.0
+        inter_mean = float(np.mean(mat[inter])) if np.any(inter) else 0.0
+        out[int(cid)] = intra_mean / max(inter_mean, 1e-15)
+    return out

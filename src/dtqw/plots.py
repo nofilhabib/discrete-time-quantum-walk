@@ -796,3 +796,287 @@ def plot_snr_phase_transition(
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
+
+
+def plot_self_loop_alpha_sweep(
+    alphas: Sequence[float],
+    stage1_records: Mapping[str, Mapping[str, np.ndarray]],
+    stage0_records: Mapping[str, Mapping[str, np.ndarray]],
+    output_path: str | Path,
+) -> Path:
+    """Plot 3-panel lazy self-loop alpha-sweep on 60 US equities (Stage 1 primary, Stage 0 overlay).
+
+    Panels:
+      (a) Louvain ARI, Spectral ARI, and #Louv annotations vs. alpha
+      (b) Off-diagonal Block Contrast vs. alpha
+      (c) Self-Localization (Diag / IntraOff) and mean diagonal mass vs. alpha
+    """
+    out = _ensure_parent(output_path)
+    x = np.arange(len(alphas), dtype=float)
+    x_labels = [f"{a:g}" for a in alphas]
+
+    fig, axes = plt.subplots(1, 3, figsize=(17.2, 4.9), constrained_layout=True)
+
+    wg1 = stage1_records["Weighted Grover"]
+    f1 = stage1_records["Fourier (weight_desc)"]
+    wg0 = stage0_records["Weighted Grover"]
+
+    # Panel (a): ARI (Spectral & Louvain) + #Louv annotations
+    ax = axes[0]
+    ax.plot(x, wg1["ari_spectral"], "o-", color="#2b6cb0", lw=2.0, ms=5.5, label="Weighted Grover ARI (Spec, Stg1)")
+    ax.plot(x, wg1["ari_louvain"], "s-", color="#c53030", lw=2.0, ms=5.5, label="Weighted Grover ARI (Louv, Stg1)")
+    ax.plot(x, wg0["ari_louvain"], "s:", color="#ef4444", lw=1.4, ms=4.2, alpha=0.75, label="Weighted Grover ARI (Louv, Stg0)")
+    ax.plot(x, f1["ari_spectral"], "^--", color="#0d9488", lw=1.6, ms=4.8, label="Fourier ARI (Spec, Stg1)")
+    ax.plot(x, f1["ari_louvain"], "v:", color="#7c3aed", lw=1.6, ms=4.8, label="Fourier ARI (Louv, Stg1)")
+
+    # Annotate #Louv above Weighted Grover Stage 1 Louvain curve
+    for xi, yi, n_c in zip(x, wg1["ari_louvain"], wg1["num_louv"]):
+        ax.annotate(
+            f"k={int(n_c)}",
+            (xi, yi),
+            xytext=(0, 7),
+            textcoords="offset points",
+            ha="center",
+            fontsize=7.3,
+            color="#991b1b",
+            fontweight="bold",
+        )
+    ax.set_xticks(x)
+    ax.set_xticklabels(x_labels)
+    ax.set_xlabel("Lazy self-loop weight $\\alpha$ ($w_{ii} = \\alpha s_i$)")
+    ax.set_ylabel("Adjusted Rand Index (ARI)")
+    ax.set_ylim(0.25, 1.08)
+    ax.set_title("(a) Sector Recovery & #Louv vs. $\\alpha$", fontweight="bold")
+    ax.grid(True, ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.4, loc="lower left")
+
+    # Panel (b): Off-diagonal Block Contrast vs. alpha
+    ax = axes[1]
+    ax.plot(x, wg1["offdiag_contrast"], "o-", color="#c53030", lw=2.1, ms=5.5, label="Weighted Grover (Stage 1)")
+    ax.plot(x, wg0["offdiag_contrast"], "s--", color="#f97316", lw=1.7, ms=4.8, label="Weighted Grover (Stage 0)")
+    ax.plot(x, f1["offdiag_contrast"], "^-", color="#0d9488", lw=1.8, ms=5.0, label="Fourier weight_desc (Stage 1)")
+    ax.plot(
+        x,
+        stage0_records["Fourier (weight_desc)"]["offdiag_contrast"],
+        "v:",
+        color="#7c3aed",
+        lw=1.5,
+        ms=4.5,
+        label="Fourier weight_desc (Stage 0)",
+    )
+    ax.set_xticks(x)
+    ax.set_xticklabels(x_labels)
+    ax.set_xlabel("Lazy self-loop weight $\\alpha$")
+    ax.set_ylabel("Off-diagonal Block Contrast (IntraOff / Inter)")
+    ax.set_title("(b) Community Block Contrast vs. $\\alpha$", fontweight="bold")
+    ax.grid(True, ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.8)
+
+    # Panel (c): Self-Localization (Diag/IntraOff) and mean diagonal mass
+    ax = axes[2]
+    l1 = ax.plot(x, wg1["self_loc"], "o-", color="#2b6cb0", lw=2.0, ms=5.5, label="Self-Loc: Grover (Stg1)")
+    l2 = ax.plot(x, f1["self_loc"], "^--", color="#0d9488", lw=1.7, ms=4.8, label="Self-Loc: Fourier (Stg1)")
+    ax.set_xticks(x)
+    ax.set_xticklabels(x_labels)
+    ax.set_xlabel("Lazy self-loop weight $\\alpha$")
+    ax.set_ylabel("Self-Localization ratio (Diag / IntraOff)", color="#1e3a8a")
+    ax.tick_params(axis="y", labelcolor="#1e3a8a")
+    ax.grid(True, ls=":", color="#e2e8f0")
+
+    ax2 = ax.twinx()
+    ax2.spines["right"].set_visible(True)
+    ax2.spines["right"].set_color("#9a3412")
+    l3 = ax2.plot(x, wg1["mean_diag"], "s:", color="#c53030", lw=1.9, ms=4.8, label="Mean diag $\\bar{P}_{ii}$: Grover (Stg1)")
+    l4 = ax2.plot(x, f1["mean_diag"], "d:", color="#d97706", lw=1.6, ms=4.5, label="Mean diag $\\bar{P}_{ii}$: Fourier (Stg1)")
+    ax2.set_ylabel("Mean normalized diagonal $\\frac{1}{N}\\sum_i \\bar{P}_{ii}$", color="#9a3412")
+    ax2.tick_params(axis="y", labelcolor="#9a3412")
+
+    lines = l1 + l2 + l3 + l4
+    labels = [ln.get_label() for ln in lines]
+    ax.legend(lines, labels, frameon=True, facecolor="white", framealpha=0.92, fontsize=7.4, loc="center right")
+    ax.set_title("(c) Self-Localization & Diagonal Mass vs. $\\alpha$", fontweight="bold")
+
+    fig.suptitle(
+        "60 US Equities — Lazy Self-Loop Sweep ($w_{ii} = \\alpha s_i$) for Weighted Grover & Fourier DTQW",
+        fontsize=12.4,
+        fontweight="bold",
+        y=1.04,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_multiscale_rw_vs_dtqw(
+    T_values: Sequence[int],
+    crw_curves: Mapping[str, tuple[np.ndarray, np.ndarray]],
+    baselines: Mapping[str, Mapping[str, tuple[float, float]]],
+    output_path: str | Path,
+    weighted: bool = True,
+) -> Path:
+    """Plot 3-panel multiscale [5, 15, 40] benchmark: Classical RW vs T against DTQW & Direct baselines."""
+    out = _ensure_parent(output_path)
+    T_arr = np.asarray(T_values, dtype=float)
+
+    fig, axes = plt.subplots(1, 3, figsize=(18.4, 5.2), constrained_layout=True)
+
+    # Panel (a): Global Spectral ARI & Louvain ARI vs T
+    ax = axes[0]
+    m_s, s_s = crw_curves["ari_spectral"]
+    m_l, s_l = crw_curves["ari_louvain"]
+    ax.plot(T_arr, m_s, "o-", color="#2b6cb0", lw=2.1, ms=5.0, label="CRW Spectral ARI(T)")
+    ax.fill_between(T_arr, np.clip(m_s - s_s, 0, 1), np.clip(m_s + s_s, 0, 1), color="#2b6cb0", alpha=0.14)
+    ax.plot(T_arr, m_l, "s--", color="#0d9488", lw=1.9, ms=4.6, label="CRW Louvain ARI(T)")
+    ax.fill_between(T_arr, np.clip(m_l - s_l, 0, 1), np.clip(m_l + s_l, 0, 1), color="#0d9488", alpha=0.14)
+
+    ref_spec_a = [
+        ("Weighted Grover (a=0)", "#c53030", "-", "ari_spectral", "W. Grover Spec"),
+        ("Lazy Grover (a=0.5)", "#ea580c", "-.", "ari_spectral", "Lazy Grover (0.5) Spec"),
+        ("Fourier (weight_desc)", "#7c3aed", ":", "ari_spectral", "Fourier Spec"),
+        ("Direct on W", "#334155", (0, (3, 1, 1, 1)), "ari_spectral", "Direct W Spec"),
+    ]
+    for key, col, ls, metric, lbl in ref_spec_a:
+        if key in baselines:
+            val, _ = baselines[key][metric]
+            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
+    ax.set_xscale("log")
+    ax.set_xticks(T_arr)
+    ax.set_xticklabels([str(int(t)) for t in T_arr], fontsize=7.8)
+    ax.set_xlabel("Classical RW stopping time $T$")
+    ax.set_ylabel("Adjusted Rand Index (ARI)")
+    ax.set_ylim(-0.02, 1.06)
+    ax.set_title("(a) Global Spectral & Louvain ARI vs. $T$", fontweight="bold")
+    ax.grid(True, which="both", ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.2, loc="lower left")
+
+    # Panel (b): Per-community Spectral F1 (n=5, n=15, n=40) + Worst-Community F1 vs T
+    ax = axes[1]
+    for key, col, marker, ls, lbl in [
+        ("f1_small", "#e11d48", "o", "-", "CRW F1: Small (n=5)"),
+        ("f1_medium", "#d97706", "s", "--", "CRW F1: Medium (n=15)"),
+        ("f1_large", "#2563eb", "^", "-.", "CRW F1: Large (n=40)"),
+        ("worst_f1", "#0f172a", "D", "-", "CRW Worst-Comm F1"),
+    ]:
+        mu, sd = crw_curves[key]
+        ax.plot(T_arr, mu, marker=marker, ls=ls, color=col, lw=1.9 if key == "worst_f1" else 1.6, ms=4.6, label=lbl)
+        ax.fill_between(T_arr, np.clip(mu - sd, 0, 1), np.clip(mu + sd, 0, 1), color=col, alpha=0.10)
+
+    for key, col, ls, lbl in [
+        ("Weighted Grover (a=0)", "#c53030", ":", "W. Grover Worst-F1"),
+        ("Fourier (weight_desc)", "#7c3aed", ":", "Fourier Worst-F1"),
+        ("Direct on W", "#475569", "--", "Direct W Worst-F1"),
+    ]:
+        if key in baselines:
+            val, _ = baselines[key]["worst_f1"]
+            ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
+
+    ax.set_xscale("log")
+    ax.set_xticks(T_arr)
+    ax.set_xticklabels([str(int(t)) for t in T_arr], fontsize=7.8)
+    ax.set_xlabel("Classical RW stopping time $T$")
+    ax.set_ylabel("Spectral F1 Score (Hungarian-matched)")
+    ax.set_ylim(-0.02, 1.06)
+    ax.set_title("(b) Per-Community & Worst-Community F1 vs. $T$", fontweight="bold")
+    ax.grid(True, which="both", ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.0, loc="lower left")
+
+    # Panel (c): Per-community Block Contrast (n=5 vs n=40) vs T
+    ax = axes[2]
+    for key, col, marker, ls, lbl in [
+        ("contrast_small", "#e11d48", "o", "-", "CRW Contrast: Small (n=5)"),
+        ("contrast_large", "#2563eb", "^", "-", "CRW Contrast: Large (n=40)"),
+    ]:
+        mu, sd = crw_curves[key]
+        ax.plot(T_arr, mu, marker=marker, ls=ls, color=col, lw=2.0, ms=5.0, label=lbl)
+        ax.fill_between(T_arr, np.maximum(mu - sd, 0.3), mu + sd, color=col, alpha=0.14)
+
+    for key, col, ls, metric, lbl in [
+        ("Weighted Grover (a=0)", "#c53030", "--", "contrast_small", "W. Grover n=5"),
+        ("Weighted Grover (a=0)", "#1d4ed8", "--", "contrast_large", "W. Grover n=40"),
+        ("Fourier (weight_desc)", "#7c3aed", ":", "contrast_small", "Fourier n=5"),
+        ("Fourier (weight_desc)", "#0d9488", ":", "contrast_large", "Fourier n=40"),
+    ]:
+        if key in baselines:
+            val, _ = baselines[key][metric]
+            ax.axhline(val, color=col, ls=ls, lw=1.5, label=f"{lbl} ({val:.1f})")
+
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xticks(T_arr)
+    ax.set_xticklabels([str(int(t)) for t in T_arr], fontsize=7.8)
+    ax.set_xlabel("Classical RW stopping time $T$")
+    ax.set_ylabel("Off-diagonal Block Contrast (log scale)")
+    ax.set_title("(c) Mixing-Time Separation: Small (n=5) vs. Large (n=40)", fontweight="bold")
+    ax.grid(True, which="both", ls=":", color="#e2e8f0")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.1, loc="upper right")
+
+    mode_str = "Weighted" if weighted else "Unweighted"
+    fig.suptitle(
+        f"Multiscale Benchmark [5, 15, 40] ({mode_str}, 15 Seeds): Time-Scale-Invariant DTQW $\\bar{{P}}(\\infty)$ vs. Classical RW(T)",
+        fontsize=12.4,
+        fontweight="bold",
+        y=1.04,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_multiscale_heatmaps(
+    matrices: Sequence[tuple[str, np.ndarray]],
+    graph: CommunityGraph,
+    output_path: str | Path,
+) -> Path:
+    """Plot side-by-side ordered transition heatmaps on the multiscale [5, 15, 40] graph."""
+    out = _ensure_parent(output_path)
+    n_panels = len(matrices)
+    fig, axes = plt.subplots(1, n_panels, figsize=(4.5 * n_panels + 0.6, 4.6), constrained_layout=True)
+    if n_panels == 1:
+        axes = [axes]
+
+    boundaries = [4.5, 19.5]
+    centers = [2.0, 12.0, 39.5]
+    labels = ["Small\n(n=5)", "Medium\n(n=15)", "Large\n(n=40)"]
+
+    for idx, (title, mat) in enumerate(matrices):
+        ax = axes[idx]
+        off_vals = mat[~np.eye(mat.shape[0], dtype=bool)]
+        vmax = max(float(np.percentile(off_vals, 99.0)), 1e-6)
+        im = ax.imshow(
+            mat,
+            origin="upper",
+            cmap="viridis",
+            vmin=0.0,
+            vmax=vmax,
+            interpolation="nearest",
+            aspect="equal",
+        )
+        for b in boundaries:
+            ax.axhline(b, color="white", lw=1.3, ls="--", alpha=0.9)
+            ax.axvline(b, color="white", lw=1.3, ls="--", alpha=0.9)
+        ax.set_xticks(centers)
+        ax.set_xticklabels(labels, fontsize=8.0)
+        if idx == 0:
+            ax.set_yticks(centers)
+            ax.set_yticklabels(labels, fontsize=8.0)
+            ax.set_ylabel("Initial node block", fontweight="bold")
+        else:
+            ax.set_yticks([])
+        ax.set_xlabel("Final node block")
+        ax.set_title(title, fontweight="bold", fontsize=9.8, pad=8)
+        for spine in ax.spines.values():
+            spine.set_visible(True)
+            spine.set_color("#cbd5e1")
+            spine.set_linewidth(0.8)
+        cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
+        cbar.ax.tick_params(labelsize=7.2)
+
+    fig.suptitle(
+        "Multiscale [5, 15, 40] Network (Representative Seed) — Ordered Transition Probabilities $\\bar{P}$",
+        fontsize=12.4,
+        fontweight="bold",
+        y=1.04,
+    )
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out

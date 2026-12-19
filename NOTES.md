@@ -119,3 +119,36 @@ Empirical benchmarks on **60 liquid US equities across 6 GICS sectors** (`2022-0
   2. In the **Synthetic SNR Phase-Transition Sweep** ($N=48$, Stage 1 RMT), **all methods exhibit essentially the same detectability threshold** ($T_{\text{obs}}/N \approx 1.5 \to 2.5$: ARI jumps from `~0.72` to `0.977` and hits `1.000` at $T_{\text{obs}}/N \ge 4.0$). At the noisiest point ($T_{\text{obs}}/N = 1.5$), DTQWs (`0.718–0.721`) slightly edge out fixed-$T$ Classical RW (`0.687`) while matching Direct Spectral on $W$ (`0.731`).
   3. **Computational cost:** Dense $D \times D$ Schur decomposition scales as $O(D^3)$ (~0.2–0.5s for $N=60, D\approx 500$), versus `< 0.01s` for Direct $W$ clustering or Classical RW — making DTQW attractive primarily as a **horizon-free ($T \to \infty$) spectral smoothing kernel** on moderately sized, strongly weighted graphs rather than a drop-in speed replacement for Louvain on large precision matrices.
 
+---
+
+## 9. Lazy Self-Loops & Multiscale Heterogeneous-Community Findings
+
+Two targeted follow-up experiments (`scripts/run_self_loop_sweep.py` and `scripts/run_multiscale_benchmark.py`) tested (1) whether lazy self-loops ($w_{ii} = \alpha s_i$) cure Weighted Grover's 5-vs-6 Louvain sector merge on the 60 US equities, and (2) whether time-scale-invariant $\bar{P}(\infty)$ genuinely outperforms every fixed stopping time $T$ of a Classical RW on a multiscale `[5, 15, 40]` network with strongly separated mixing times (`ASPL = 1.00, 2.07, 3.60`).
+
+### Q1. Did `self_loop_alpha` fix Weighted Grover's 5-vs-6 Louvain merge on 60 US equities?
+- **No — and the mechanism is diagnostic.** Sweeping $\alpha \in \{0.0, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0\}$ on both Stage 1 (denoised) and Stage 0 (raw) leaves Weighted Grover's Louvain recovery completely unchanged at `#Louv = 5`, `ARI(Louv) = 0.791` (Stage 1) and `0.767` (Stage 0).
+- **Why self-loops did not damp self-localization:** Adding a self-loop arc $|i \to i\rangle$ expands the Hilbert space by $N$ ($D: 490 \to 550$) while keeping the Szegedy active subspace fixed at $2N = 120$. Those extra $N$ dimensions feed the localized $\pm 1$ dark subspace, *increasing* self-localization (`SelfLoc: 6.37 → 8.42` at $\alpha = 0.05$, settling at `7.69` for $\alpha \ge 2$; raw return probability `0.358 → 0.407`) while nudging off-diagonal contrast slightly up (`28.64 → 29.51`).
+- **Root cause of the 5-vs-6 merge:** Inspecting the Stage 1 Louvain clusters at $\alpha = 0$ shows four pure sectors (Energy 10/10, Financials 10/10, Utilities 10/10, Tech 10 + 1 Staples) and a single merged defensive cluster of **Healthcare (10) + Consumer Staples (9)**. This reflects genuine defensive-equity co-movement combined with Louvain's modularity resolution limit (Direct Louvain on $W$ produces the exact same 5-cluster merge). Raising Louvain's `resolution` slightly from `1.00` to `1.15–1.50` on the unmodified $\alpha = 0$ Weighted Grover matrix immediately splits Healthcare and Consumer Staples, lifting unsupervised Louvain ARI from `0.791` to **`0.959` (`#Louv = 6`, `NMI = 0.969`)**.
+
+### Q2. On the multiscale `[5, 15, 40]` benchmark, does $\bar{P}(\infty)$ beat every fixed Classical RW $T$?
+- **Yes — decisively on Spectral Clustering (`WorstF1`, `MacroF1`, global ARI) across BOTH weighted and unweighted graphs, while exposing an exact Pareto trade-off on unsupervised Louvain:**
+
+| Multiscale `[5, 15, 40]` (15 seeds) | ARI (Spec) | WorstF1 (Spec) | MacroF1 (Spec) | ARI (Louv) | #Louv | Louv MacroF1 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Weighted — Weighted Grover ($\alpha=0$)** | **0.925** | **0.896** | **0.945** | 0.401 | 5.2 | **0.850** |
+| Weighted — Lazy Grover ($\alpha=0.5$) | 0.894 | 0.858 | 0.928 | 0.383 | 5.5 | 0.845 |
+| Weighted — Best CRW by WorstF1 ($T=3$) | 0.652 | 0.448 | 0.734 | 0.354 | 5.8 | 0.832 |
+| Weighted — Best CRW by LouvARI ($T=100$) | 0.625 | 0.418 | 0.721 | **0.802** | 2.3 | 0.597 |
+| Weighted — Direct Baseline on $W$ | 0.688 | 0.515 | 0.765 | 0.313 | 6.5 | 0.806 |
+| Weighted — Fourier (`weight_desc`) | 0.360 | 0.062 | 0.524 | 0.393 | 3.7 | 0.543 |
+| **Unweighted — Lazy Grover ($\alpha=0.5$)** | **0.801** | **0.738** | **0.872** | 0.372 | 5.7 | 0.845 |
+| **Unweighted — Grover ($\alpha=0$)** | **0.771** | **0.728** | **0.861** | 0.402 | 5.3 | **0.858** |
+| Unweighted — Best CRW ($T \ge 2$) | 0.435 | 0.095 | 0.552 | 0.457 | 3.3 | 0.556 |
+| Unweighted — Direct Baseline on $W$ | 0.398 | 0.074 | 0.544 | 0.312 | 6.6 | 0.808 |
+| Unweighted — Fourier (`weight_desc`) | 0.414 | 0.054 | 0.534 | 0.423 | 3.5 | 0.549 |
+
+- **Why Grover / Lazy Grover wins by 2× (weighted) to 8–10× (unweighted) on `WorstF1`:** Because the sparse 40-node Watts–Strogatz ring (`ASPL = 3.6–3.7`) has a weak internal bottleneck comparable to the 2–3 bridge edges leaving $K_5$, both Direct Spectral Clustering on $W$ and *every* diffusive Classical RW($T$) split the 40-node ring and swallow the 5-node clique (`F1(n=5) = 0.45` weighted, `0.08` unweighted). In Grover $\bar{P}(\infty)$, the cycle-localized $\pm 1$ eigenspace strongly amplifies the dense cliques/triangles of $K_5$ (`Contr(5) = 16.3` weighted, `13.6` unweighted) while coherent quantum transport simultaneously maintains connectivity across the sparse 40-node ring (`F1(40) = 0.946`, `F1(5) = 0.896`). Notice that **Fourier DTQW fails completely on $n=5$** (`F1(5) = 0.062` weighted, `0.054` unweighted) precisely because it lacks those cycle-localized eigenstates.
+- **Exact Louvain Pareto trade-off:** At default `resolution = 1.0`, Louvain over-splits the long 40-node sparse ring on both Direct $W$ (`#Louv = 6.5`), short-$T$ CRW (`#Louv = 5.8`), and Weighted Grover (`#Louv = 5.2`, `ARI(Louv) = 0.401`), though Weighted Grover still achieves the highest `Louv MacroF1` (`0.850` weighted / `0.858` unweighted). Conversely, long-$T$ CRW ($T = 100$) achieves high global `ARI(Louv) = 0.802` *only* by smoothing the 40-node ring together at the cost of erasing the 5-node cluster (`#Louv = 2.3`, `Louv MacroF1 = 0.597`).
+- **Role of lazy self-loops on unweighted multiscale topology:** On the harder **unweighted** multiscale graph, `Lazy Grover (alpha=0.5)` actually improves over standard Grover (`ARI: 0.771 → 0.801`, `F1(40): 0.868 → 0.898`, `WorstF1: 0.728 → 0.738`), whereas on the weighted version $\alpha = 0$ is already optimal (`0.925`).
+
+

@@ -25,6 +25,7 @@ from dtqw.metrics import (
     BlockContrastMetrics,
     DegeneracySummary,
     KernelBenchmarkRow,
+    PerCommunityF1Result,
     PortOrderingSweepResult,
     affinity_from_transition,
     benchmark_weighted_network,
@@ -37,8 +38,11 @@ from dtqw.metrics import (
     eigenvalue_degeneracy_summary,
     evaluate_community_kernel,
     null_model_rewiring_benchmark,
+    per_community_block_contrast,
+    per_community_f1_hungarian,
     run_port_ordering_sweep,
 )
+from dtqw.multiscale import build_multiscale_network
 from dtqw.operators import (
     HilbertSpace,
     build_coin_operator,
