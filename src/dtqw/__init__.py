@@ -54,6 +54,16 @@ from dtqw.sec13f import (
     parse_13f_infotable_xml,
     select_curated_crowded_stock_universe,
 )
+from dtqw.szegedy import (
+    SzegedyComponents,
+    SzegedySpectrum,
+    build_explicit_dark_projectors,
+    build_isometry_A_W,
+    build_weighted_incidence_and_laplacians,
+    compute_effective_resistances,
+    szegedy_infinite_time_average,
+    szegedy_spectral_decomposition,
+)
 from dtqw.operators import (
     HilbertSpace,
     build_coin_operator,

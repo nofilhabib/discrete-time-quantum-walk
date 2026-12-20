@@ -5,8 +5,9 @@
 A deterministic, reproducible Python research codebase reproducing **Mukai & Hatano** (*Phys. Rev. Research* **2**, 023378, 2020) and extending discrete-time quantum walk (DTQW) community detection to **weighted, non-planar, and multiscale complex networks**—including RMT-filtered US equity correlation graphs, heterogeneous mixing-time benchmarks, and live SEC EDGAR Form 13F institutional co-ownership networks.
 
 - **2-Page Research Proposal (PDF):** [`docs/thesis_expose.pdf`](docs/thesis_expose.pdf) ([LaTeX source](docs/thesis_expose.tex))
+- **Pre-Exposé Mathematical Verification Report:** [`outputs/pre_expose_verification/VERIFICATION_REPORT.md`](outputs/pre_expose_verification/VERIFICATION_REPORT.md)
 - **Detailed Research Notes & Diagnostics:** [`NOTES.md`](NOTES.md)
-- **Test Suite:** 42 offline-safe `pytest` unit tests covering unitarity, probability conservation, degenerate eigenprojectors, RMT pipelines, multiscale metrics, and 13F XML parsing.
+- **Test Suite:** 55 offline-safe `pytest` unit tests covering unitarity, probability conservation, degenerate eigenprojectors, exact $N \times N$ Szegedy reduction, Effective Resistance identities, RMT pipelines, multiscale metrics, and 13F XML parsing.
 
 ---
 
@@ -16,8 +17,8 @@ On unweighted planar graphs, Mukai & Hatano (2020) showed that a non-degenerate 
 
 On **weighted, non-planar, multiscale networks**, this hierarchy systematically reverses:
 1. **Fourier port-ordering bias:** Local neighbor numbering is arbitrary on non-planar graphs, introducing **10.7%** relative matrix dispersion (`[2.09, 3.22]` off-diagonal contrast across 50 random port seeds on the 21-node graph) while ignoring edge weights.
-2. **Dark subspace as a multiscale stabilizer:** Once diagonal self-return is excluded in a kernel affinity $A = \frac{1}{2}(\bar{P}+\bar{P}^T)$ ($A_{ii}=0$), the $(D-2N)$-dimensional cycle-localized $\pm 1$ dark subspace of the **Weighted Grover (Szegedy) coin** anchors small dense cliques while coherent transport integrates large sparse communities—outperforming both Fourier DTQWs and every fixed stopping time $T$ of a classical random walk on worst-community F1 (**2.0×** weighted, **~8×** unweighted).
-3. **Candid empirical boundaries:** Weighted Grover wins strongly on RMT-cleaned sharpened equity weights (`ARI = 0.959` vs. Direct Spectral on $W$ `0.831`) and cleanly isolates the disjoint `Biotech_Clique` in real SEC Form 13F filings (`F1 = 0.923`, 12/12 pure vs. `0.875` for all baselines). Conversely, on sparse Ledoit–Wolf partial correlation matrices (`Direct Louvain ARI = 1.000`) and heavily overlapping multi-style portfolios, direct graph clustering or classical random walks remain stronger.
+2. **Dark subspace as a multiscale stabilizer:** Once diagonal self-return is excluded in a kernel affinity $A = \frac{1}{2}(\bar{P}+\bar{P}^T)$ ($A_{ii}=0$), the $(D-2N+1)$-dimensional cycle-localized $\pm 1$ dark subspace of the **Weighted Grover (Szegedy) coin**—splitting into $+1$ $\ker(B)$ ($\dim = M-N+1$, edge support $1 - w_e R_{\text{eff}}(e)$) and $-1$ $\ker(|B|)$ ($\dim = M-N$)—anchors small dense cliques while coherent transport integrates large sparse communities, outperforming Fourier DTQWs and all 84 tested Classical and Lazy RW configurations (`WorstF1 = 0.896` vs. best `0.484` weighted; `0.738` vs. `0.095` unweighted).
+3. **Exact $N \times N$ Szegedy solver & candid boundaries:** Our exact $N \times N$ Szegedy solver (`src/dtqw/szegedy.py`) matches full $D \times D$ Schur decomposition to $\le 3 \times 10^{-12}$ while scaling to $N = 1000$ ($D > 120{,}000$) in `1.29 s` and `238.7 MB` RAM without Krylov approximations. Weighted Grover wins strongly on RMT-cleaned sharpened equity weights (`ARI = 0.959` vs. Direct Spectral on $W$ `0.831`) and cleanly isolates the disjoint `Biotech_Clique` in real SEC Form 13F filings (`F1 = 0.923`, 12/12 pure vs. `0.875` for all baselines). Conversely, on sparse Ledoit–Wolf partial correlation matrices (`Direct Louvain ARI = 1.000`) and heavily overlapping multi-style portfolios, direct graph clustering or classical random walks remain stronger.
 
 ---
 
@@ -26,8 +27,8 @@ On **weighted, non-planar, multiscale networks**, this hierarchy systematically 
 | Benchmark | Setup | DTQW Result ($\bar{P}(\infty)$) | Classical Baselines & Boundaries |
 | :--- | :--- | :--- | :--- |
 | **1. Mukai Repro & Port Sweep** | $N=21$, $D=78$; 50 random port seeds | Exact $\pm 1$ Grover mult. (`20, 18`); Fourier contrast `2.71 ± 0.24` (`10.7%` disp.); geometric CCW `3.19` | Degree-rewired null collapses contrast `2.67 → 1.01`; port-averaged $\langle\bar{P}\rangle$ restores symmetry (`Acc = 0.986`). |
-| **2. US Equities (Stage 1 RMT)** | 60 stocks, 6 GICS sectors, $T_{\text{obs}}=752$, $\gamma=2$, $D=490$ (5 MP signal modes) | W. Grover: contrast `28.64` vs. Fourier `4.18`; Spec. `ARI = 0.959`; Phase-Grover $370$-dim dark space $\theta$-invariant (`120 → 121` evals) | Direct Spec. on $W$ drops to `ARI = 0.831`; CRW best $T=3$ ties Spec. ARI. *Boundary:* Stage 2 Partial Corr. Direct Louvain = `1.000`. |
-| **3. Multiscale `[5, 15, 40]`** | $K_5$ + WS(15) + WS(40), 15 seeds, ASPL `1.0 / 2.1 / 3.6` | **Weighted:** W. Grover `WorstF1 = 0.896`, `MacroF1 = 0.945`. **Unweighted:** Lazy Grover ($\alpha=0.5$) `WorstF1 = 0.738`; Fourier `0.054` | Best CRW ($T=3$): `WorstF1 = 0.448` (**2.0×**); Unweighted CRW $\le 0.095$ (**~8×**), Direct $W$ `0.074`; Louvain trade-off at $T=100$ (`#C = 2.3`). |
+| **2. US Equities (Stage 1 RMT)** | 60 stocks, 6 GICS sectors, $T_{\text{obs}}=752$, $\gamma=2$, $D=490$ (5 MP signal modes) | W. Grover: contrast `28.64` vs. Fourier `4.18`; Spec. `ARI = 0.959`; $371$-dim dark space (`186 + 185`), $O((\theta-\pi)^2)$ cont. (`120 → 121`) | Direct Spec. on $W$ drops to `ARI = 0.831`; CRW best $T=3$ ties Spec. ARI. *Boundary:* Stage 2 Partial Corr. Direct Louvain = `1.000`. |
+| **3. Multiscale `[5, 15, 40]`** | $K_5$ + WS(15) + WS(40), 15 seeds, ASPL `1.0 / 2.1 / 3.6`; upward $w_{\text{out}}/w_{\text{in}}$ sweep | **Weighted:** W. Grover `WorstF1 = 0.896`, `MacroF1 = 0.945`; holds `1.000` through $w_{\text{out}}/w_{\text{in}}=0.35$. **Unweighted:** Lazy Grover ($\alpha=0.5$) `WorstF1 = 0.738`; Fourier `0.054` | Best of 84 Classical & Lazy RW $(\gamma, T)$ configs ($A_{ii}=0$): `WorstF1 = 0.484`; Direct $W$ `0.515` (unweighted `0.074`); both $\le 0.23$ at `0.35`. |
 | **4. SEC EDGAR 13F Co-Ownership** | 25 filers (5 archetypes), $N=82$ stocks (`44/14/14/10`), TF-IDF vs. raw | TF-IDF cuts passive energy **25×**; W. Grover isolates `Biotech_Clique` at `F1 = 0.923` (12/12 pure vs. `0.875` all baselines) | *Boundary:* overlapping Tech/Value cliques favor CRW ($T=40$) / Direct $W$ (`MacroF1 = 0.678` vs. `0.626`); Manager–Manager `0.692` vs. `0.639`. |
 
 ### Visual Highlights
@@ -51,6 +52,7 @@ On **weighted, non-planar, multiscale networks**, this hierarchy systematically 
 │   ├── graph.py                         # Mukai 21-node graph, port ordering, lazy self-loops, rewiring
 │   ├── operators.py                     # Hilbert space, Fourier, Grover, Weighted & Phase-Grover coins, S, U
 │   ├── walk.py                          # Deterministic evolution, Schur eigenprojector P_bar(inf), P_bar(T), CRW
+│   ├── szegedy.py                       # Exact O(N^3) / O(N^2) Szegedy N×N solver, dark projectors & R_eff
 │   ├── metrics.py                       # Degeneracy counts, contrast, Hungarian F1, kernel clustering benchmarks
 │   ├── finance.py                       # 60-stock US equity cache, synthetic factor model, RMT & Ledoit-Wolf graphs
 │   ├── multiscale.py                    # Multiscale [5, 15, 40] heterogeneous mixing-time network generator
@@ -63,12 +65,14 @@ On **weighted, non-planar, multiscale networks**, this hierarchy systematically 
 │   ├── run_snr_sweep.py                 # 4. Synthetic multi-factor SNR phase-transition sweep
 │   ├── run_self_loop_sweep.py           # 5. Lazy self-loop alpha-sweep & Louvain resolution diagnostic
 │   ├── run_multiscale_benchmark.py      # 6. Multiscale [5, 15, 40] weighted & unweighted benchmark
-│   └── run_13f_benchmark.py             # 7. Live/cached SEC EDGAR 13F Stock-Stock & Manager-Manager benchmark
+│   ├── run_13f_benchmark.py             # 7. Live/cached SEC EDGAR 13F Stock-Stock & Manager-Manager benchmark
+│   └── run_pre_expose_verification.py   # 8. Exact N×N scaling, Phase-Grover, coupling & Lazy RW verification
 ├── tests/
 │   ├── test_dtqw.py                     # Core DTQW invariants, Mukai degeneracies & null-model tests
 │   ├── test_finance.py                  # Phase-Grover unitarity, lazy self-loops & RMT graph tests
 │   ├── test_multiscale.py               # Self-loop shift invariance, multiscale topology & Hungarian F1 tests
-│   └── test_13f.py                      # Offline 13F XML parser & TF-IDF co-ownership tests
+│   ├── test_13f.py                      # Offline 13F XML parser & TF-IDF co-ownership tests
+│   └── test_pre_expose_verification.py  # Exact N×N Szegedy identities, Foster's theorem & detailed balance
 ├── data/
 │   ├── us_sector_returns.csv            # Cached 60-stock US equity daily log-returns (2022–2024)
 │   └── sec_13f_holdings.csv             # Cached SEC Form 13F-HR common-equity holdings (25 managers)
@@ -107,9 +111,10 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_finance_stress_test
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_snr_sweep.py
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_self_loop_sweep.py
 
-# 3. Multiscale [5, 15, 40] benchmark & SEC Form 13F co-ownership benchmark
+# 3. Multiscale [5, 15, 40] benchmark, SEC Form 13F & pre-exposé verification suite
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_multiscale_benchmark.py
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_13f_benchmark.py
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_pre_expose_verification.py
 ```
 
 *(Pass `--force-download` to `run_finance_stress_test.py` or `run_13f_benchmark.py` to refresh the local caches from `yfinance` / SEC EDGAR.)*

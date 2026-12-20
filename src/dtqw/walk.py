@@ -17,7 +17,12 @@ from scipy.linalg import schur
 from dtqw.graph import CommunityGraph
 from dtqw.operators import HilbertSpace
 
-CoinInitScheme = Literal["incoherent_ports", "uniform_superposition", "weighted_superposition"]
+CoinInitScheme = Literal[
+    "incoherent_ports",
+    "weighted_mixed",
+    "uniform_superposition",
+    "weighted_superposition",
+]
 NormalizationScheme = Literal["target_degree", "none", "symmetric_degree", "row_stochastic"]
 CustomInitFn = Callable[[int, HilbertSpace, CommunityGraph | None], np.ndarray]
 
@@ -161,6 +166,11 @@ def build_initial_density_matrices(
                 raise ValueError("custom_init_fn must return a 1D vector or 2D density matrix.")
         elif init == "incoherent_ports":
             rho_i = np.eye(k_i, dtype=np.complex128) / float(k_i)
+        elif init == "weighted_mixed":
+            if graph is None:
+                raise ValueError("init='weighted_mixed' requires `graph` for edge weights.")
+            w = np.array([graph.weights[i, j] for j in graph.ports[i]], dtype=float)
+            rho_i = np.diag((w / np.sum(w)).astype(np.complex128))
         elif init == "uniform_superposition":
             vec = np.ones(k_i, dtype=np.complex128) / np.sqrt(k_i)
             rho_i = np.outer(vec, vec.conj())
