@@ -19,21 +19,113 @@ Supports:
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
-from typing import Literal
+import logging
+import warnings
 
 import numpy as np
+from scipy.sparse.csgraph import connected_components
 
-from dtqw.graph import CommunityGraph
-from dtqw.operators import HilbertSpace, build_hilbert_space, build_shift_operator
+from dtqw.graph import CommunityGraph, from_adjacency_matrix
+from dtqw.operators import (
+    HilbertSpace,
+    build_evolution_operator,
+    build_hilbert_space,
+    build_shift_operator,
+)
 from dtqw.walk import (
     DEFAULT_DEG_TOL,
+    PROB_MIN_ENTRY_TOL,
+    PROB_ROW_SUM_TOL,
     CoinInitScheme,
     NormalizationScheme,
+    _validate_raw_transition_matrix,
+    build_initial_density_matrices,
+    circular_phase_distance,
+    cluster_eigenphases_linear,
+    infinite_time_average,
     normalize_transition_matrix,
+    spectral_decomposition_unitary,
 )
 
+logger = logging.getLogger(__name__)
+
+DEFAULT_GAP_TOL: float = 1e-7
+
 SzegedyInit = CoinInitScheme
+
+
+def _validate_weight_matrix(
+    W: np.ndarray,
+    *,
+    allow_zero_strength: bool = False,
+) -> np.ndarray:
+    """Validate that ``W`` is square, finite, symmetric, and non-negative.
+
+    Matches ``graph.py`` validation: raises ``ValueError`` on asymmetric or negative
+    weights instead of silently symmetrizing or clipping them away.
+    """
+    W_arr = np.asarray(W, dtype=float)
+    if W_arr.ndim != 2 or W_arr.shape[0] != W_arr.shape[1] or W_arr.shape[0] == 0:
+        raise ValueError(f"W must be a non-empty square matrix, got shape {W_arr.shape}.")
+    if not np.all(np.isfinite(W_arr)):
+        raise ValueError("W must contain only finite values.")
+    if not np.allclose(W_arr, W_arr.T, atol=1e-12):
+        raise ValueError("W must be symmetric (failed np.allclose(W, W.T, atol=1e-12)).")
+    if np.any(W_arr < 0.0):
+        raise ValueError(
+            f"W must be non-negative (min entry={float(np.min(W_arr)):.3e})."
+        )
+    W_sym = 0.5 * (W_arr + W_arr.T)
+    if not allow_zero_strength and np.any(W_sym.sum(axis=1) <= 0.0):
+        raise ValueError("All vertices must have strictly positive strength s_i > 0.")
+    return W_sym
+
+
+def _analyze_graph_components(
+    W: np.ndarray,
+) -> tuple[list[np.ndarray], list[tuple[np.ndarray, np.ndarray]]]:
+    """Find connected components and bipartite components (size >= 2, no self-loops) of ``W > 0``."""
+    N = W.shape[0]
+    visited = np.zeros(N, dtype=bool)
+    color = np.zeros(N, dtype=int)
+    components: list[np.ndarray] = []
+    bipartite_components: list[tuple[np.ndarray, np.ndarray]] = []
+
+    for start in range(N):
+        if visited[start]:
+            continue
+        comp_nodes: list[int] = []
+        is_bip = True
+        visited[start] = True
+        color[start] = 1
+        queue: deque[int] = deque([start])
+
+        while queue:
+            u = queue.popleft()
+            comp_nodes.append(u)
+            if W[u, u] > 0.0:
+                # A self-loop is an odd cycle of length 1
+                is_bip = False
+            nbrs = np.flatnonzero(W[u] > 0.0)
+            for v_np in nbrs:
+                v = int(v_np)
+                if v == u:
+                    continue
+                if not visited[v]:
+                    visited[v] = True
+                    color[v] = -color[u]
+                    queue.append(v)
+                elif color[v] == color[u]:
+                    is_bip = False
+
+        nodes_arr = np.array(sorted(comp_nodes), dtype=int)
+        components.append(nodes_arr)
+        if is_bip and len(nodes_arr) >= 2:
+            bipartite_components.append((nodes_arr, color[nodes_arr].astype(float)))
+
+    return components, bipartite_components
 
 
 @dataclass(frozen=True)
@@ -55,6 +147,9 @@ class SzegedySpectrum:
     K_plus: np.ndarray   # D_s^{-1/2} (I_N - T_W)^+ D_s^{-1/2}
     K_minus: np.ndarray  # D_s^{-1/2} (I_N + T_W)^+ D_s^{-1/2}
     deg_tol: float
+    phases: np.ndarray | None = None
+    min_spectral_gap: float = float("inf")
+    min_inter_cluster_phase_gap: float = float("inf")
 
 
 @dataclass(frozen=True)
@@ -69,40 +164,34 @@ class SzegedyComponents:
     P_raw_dark_plus: np.ndarray
     P_raw_dark_minus: np.ndarray
     spectrum: SzegedySpectrum
-
-
-def _cluster_sorted_real_eigenvalues(evals: np.ndarray, tol: float) -> tuple[np.ndarray, ...]:
-    """Group sorted real eigenvalues into degenerate clusters with adjacent gap < tol."""
-    n = len(evals)
-    clusters: list[list[int]] = [[0]]
-    for idx in range(1, n):
-        if abs(float(evals[idx]) - float(evals[idx - 1])) < tol:
-            clusters[-1].append(idx)
-        else:
-            clusters.append([idx])
-    return tuple(np.array(c, dtype=int) for c in clusters)
+    used_schur_fallback: bool = False
+    fallback_reason: str | None = None
 
 
 def szegedy_spectral_decomposition(
     W: np.ndarray,
     deg_tol: float = DEFAULT_DEG_TOL,
 ) -> SzegedySpectrum:
-    """Compute the N x N discriminant eigendecomposition and pseudoinverse kernels for W."""
-    W_sym = np.asarray(W, dtype=float)
-    if W_sym.ndim != 2 or W_sym.shape[0] != W_sym.shape[1]:
-        raise ValueError(f"W must be square, got shape {W_sym.shape}.")
-    W_sym = 0.5 * (W_sym + W_sym.T)
-    if np.any(W_sym < -1e-15):
-        raise ValueError("W must be non-negative.")
-    W_sym = np.maximum(W_sym, 0.0)
+    """Compute the N x N discriminant eigendecomposition and pseudoinverse kernels for W.
 
+    Exact ``+1`` (Perron) and ``-1`` (bipartite) boundary multiplicities are determined
+    analytically from graph connectivity and bipartiteness, and interior eigenvalues are
+    clustered on Bright **eigenphases** ``theta = arccos(lambda)`` with a strict diameter
+    cap ``< deg_tol`` matching ``walk.spectral_decomposition_unitary``.
+    """
+    if deg_tol <= 0.0:
+        raise ValueError(f"deg_tol must be > 0, got {deg_tol}.")
+
+    W_sym = _validate_weight_matrix(W, allow_zero_strength=False)
     N = W_sym.shape[0]
     strengths = W_sym.sum(axis=1)
-    if np.any(strengths <= 0.0):
-        raise ValueError("All vertices must have strictly positive strength s_i > 0.")
 
     # Arc degree d_i counts each simple neighbor once and an optional self-loop (w_ii > 0) once.
     degrees = (W_sym > 0.0).sum(axis=1).astype(int)
+
+    components, bipartite_components = _analyze_graph_components(W_sym)
+    n_plus = len(components)
+    n_minus = len(bipartite_components)
 
     inv_sqrt_s = 1.0 / np.sqrt(strengths)
     T_W = (W_sym * inv_sqrt_s[:, np.newaxis]) * inv_sqrt_s[np.newaxis, :]
@@ -110,28 +199,72 @@ def szegedy_spectral_decomposition(
 
     evals, evecs = np.linalg.eigh(T_W)
     evals = np.clip(evals, -1.0, 1.0)
-    clusters = _cluster_sorted_real_eigenvalues(evals, tol=deg_tol)
 
-    plus_one: list[int] = []
-    minus_one: list[int] = []
-    interior: list[np.ndarray] = []
-    for cl in clusters:
-        rep = float(np.mean(evals[cl]))
-        if abs(rep - 1.0) < deg_tol:
-            plus_one.extend(cl.tolist())
-        elif abs(rep + 1.0) < deg_tol:
-            minus_one.extend(cl.tolist())
-        else:
-            interior.append(cl)
+    # Exact Perron (+1) and bipartite (-1) eigenvalue slots from Perron-Frobenius theory
+    plus_idx = np.arange(N - n_plus, N, dtype=int)
+    minus_idx = np.arange(0, n_minus, dtype=int)
+    interior_idx = np.arange(n_minus, N - n_plus, dtype=int)
 
-    plus_idx = np.array(plus_one, dtype=int)
-    minus_idx = np.array(minus_one, dtype=int)
+    if len(plus_idx) > 0 and float(np.max(np.abs(evals[plus_idx] - 1.0))) > 1e-8:
+        raise RuntimeError("Perron eigenvalue sanity check failed for T_W.")
+    if len(minus_idx) > 0 and float(np.max(np.abs(evals[minus_idx] + 1.0))) > 1e-8:
+        raise RuntimeError("Bipartite -1 eigenvalue sanity check failed for T_W.")
+
+    # Unified eigenphase representation theta = arccos(lambda) in [0, pi]
+    phases = np.arccos(evals)
+    phases[plus_idx] = 0.0
+    phases[minus_idx] = np.pi
+
+    # Cluster interior eigenvalues on eigenphases theta with strict diameter cap < deg_tol
+    interior_clusters, int_min_gap = cluster_eigenphases_linear(
+        phases[interior_idx], deg_tol=deg_tol, indices=interior_idx
+    )
+
+    if len(interior_idx) == 0:
+        min_spectral_gap = float("inf")
+        min_phase_gap = float(np.pi) if (len(plus_idx) > 0 and len(minus_idx) > 0) else float("inf")
+    else:
+        int_evals = evals[interior_idx]
+        int_phases = phases[interior_idx]
+        min_spectral_gap = float(min(np.min(1.0 - int_evals), np.min(1.0 + int_evals)))
+        gap_to_zero = float(np.min(int_phases))
+        gap_to_pi = float(np.pi - np.max(int_phases))
+        # On the full unit circle S^1, Bright phases are {0} U {+-theta_k} U ({pi} if bipartite)
+        boundary_gaps = [gap_to_zero, 2.0 * gap_to_pi]
+        if len(minus_idx) > 0:
+            boundary_gaps.append(gap_to_pi)
+        min_phase_gap = float(min(int_min_gap, min(boundary_gaps)))
+
+    logger.debug(
+        "Szegedy spectral decomposition (N=%d): n_plus=%d, n_minus=%d, interior_clusters=%d, "
+        "min_spectral_gap=%.3e, min_inter_cluster_phase_gap=%.3e.",
+        N,
+        n_plus,
+        n_minus,
+        len(interior_clusters),
+        min_spectral_gap,
+        min_phase_gap,
+    )
+
+    all_clusters: list[np.ndarray] = []
+    if len(minus_idx) > 0:
+        all_clusters.append(minus_idx)
+    all_clusters.extend(interior_clusters)
+    if len(plus_idx) > 0:
+        all_clusters.append(plus_idx)
 
     # Exact Moore-Penrose pseudoinverses (I_N - T_W)^+ and (I_N + T_W)^+
-    one_minus = 1.0 - evals
-    one_plus = 1.0 + evals
-    inv_one_minus = np.where(np.abs(one_minus) > deg_tol, 1.0 / np.where(np.abs(one_minus) > deg_tol, one_minus, 1.0), 0.0)
-    inv_one_plus = np.where(np.abs(one_plus) > deg_tol, 1.0 / np.where(np.abs(one_plus) > deg_tol, one_plus, 1.0), 0.0)
+    inv_one_minus = np.zeros(N, dtype=float)
+    non_plus_mask = np.ones(N, dtype=bool)
+    non_plus_mask[plus_idx] = False
+    denom_minus = 1.0 - evals[non_plus_mask]
+    inv_one_minus[non_plus_mask] = np.where(denom_minus > 0.0, 1.0 / np.where(denom_minus > 0.0, denom_minus, 1.0), 0.0)
+
+    inv_one_plus = np.zeros(N, dtype=float)
+    non_minus_mask = np.ones(N, dtype=bool)
+    non_minus_mask[minus_idx] = False
+    denom_plus = 1.0 + evals[non_minus_mask]
+    inv_one_plus[non_minus_mask] = np.where(denom_plus > 0.0, 1.0 / np.where(denom_plus > 0.0, denom_plus, 1.0), 0.0)
 
     H_plus = (evecs * inv_one_minus[np.newaxis, :]) @ evecs.T
     H_plus = 0.5 * (H_plus + H_plus.T)
@@ -150,15 +283,18 @@ def szegedy_spectral_decomposition(
         T_W=T_W,
         eigenvalues=evals,
         eigenvectors=evecs,
-        clusters=clusters,
+        clusters=tuple(all_clusters),
         plus_one_indices=plus_idx,
         minus_one_indices=minus_idx,
-        interior_clusters=tuple(interior),
+        interior_clusters=interior_clusters,
         H_plus=H_plus,
         H_minus=H_minus,
         K_plus=K_plus,
         K_minus=K_minus,
         deg_tol=deg_tol,
+        phases=phases,
+        min_spectral_gap=min_spectral_gap,
+        min_inter_cluster_phase_gap=min_phase_gap,
     )
 
 
@@ -224,7 +360,7 @@ def _dark_sector_diagonal_rho(
         + 2.0 * sigma * (W1 @ (K * KW_b))
     )
     T3 = 0.25 * T3_ji.T
-    return np.clip(T1 + T2 + T3, 0.0, None)
+    return T1 + T2 + T3
 
 
 def _dark_sector_uniform_pure(
@@ -286,7 +422,122 @@ def _dark_sector_uniform_pure(
         + (W @ (Phi * Phi))
     )
     T3 = T3_ji.T
-    return np.clip(T1 + T2 + T3, 0.0, None)
+    return T1 + T2 + T3
+
+
+def _projector_transition_matrix(
+    Pi: np.ndarray,
+    space: HilbertSpace,
+    rhos: list[np.ndarray],
+) -> np.ndarray:
+    """Compute exact N x N contribution ``P[i, j] = Tr(P_j Pi rho_i Pi^H)`` for projector ``Pi``."""
+    N = space.num_nodes
+    P = np.zeros((N, N), dtype=float)
+    for i in range(N):
+        sl_i = space.node_slices[i]
+        Pi_i = Pi[:, sl_i]
+        Pi_rho = Pi_i @ rhos[i]
+        diag_probs = np.real(np.sum(Pi_rho * Pi_i.conj(), axis=1))
+        for j in range(N):
+            P[i, j] = float(np.sum(diag_probs[space.node_slices[j]]))
+    return P
+
+
+def _szegedy_schur_fallback(
+    W_or_graph: np.ndarray | CommunityGraph,
+    W_sym: np.ndarray,
+    spec: SzegedySpectrum,
+    init: SzegedyInit,
+    normalization: NormalizationScheme,
+    deg_tol: float,
+    return_components: bool,
+    reason: str,
+) -> np.ndarray | SzegedyComponents:
+    """Exact D x D Schur fallback used when the N x N Szegedy solver faces small spectral gaps."""
+    warnings.warn(
+        f"Szegedy O(N^3) solver falling back to exact D x D Schur solver: {reason}",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+    g = (
+        W_or_graph
+        if isinstance(W_or_graph, CommunityGraph)
+        else from_adjacency_matrix(W_sym, keep_self_loops=True)
+    )
+    U, _, _, sp = build_evolution_operator(g, coin="weighted_grover")
+    spec_u = spectral_decomposition_unitary(U, deg_tol=deg_tol)
+    P_raw = infinite_time_average(
+        U,
+        sp,
+        init=init,
+        normalization="none",
+        deg_tol=deg_tol,
+        spectrum=spec_u,
+        graph=g,
+    )
+    P_norm = normalize_transition_matrix(P_raw, sp.degrees, normalization=normalization)
+
+    if not return_components:
+        return P_norm
+
+    N = g.num_nodes
+    D = sp.dim
+    Q = spec_u.eigenvectors
+    rhos = build_initial_density_matrices(space=sp, init=init, graph=g)
+    A_W = build_isometry_A_W(g, sp)
+    s = g.strengths
+    components, bipartite_components = _analyze_graph_components(W_sym)
+
+    Pi_perron = np.zeros((D, D), dtype=np.complex128)
+    for nodes in components:
+        u_vec = np.zeros(N, dtype=float)
+        u_vec[nodes] = np.sqrt(s[nodes] / float(np.sum(s[nodes])))
+        v = A_W @ u_vec
+        Pi_perron += np.outer(v, v)
+
+    Pi_bright_minus = np.zeros((D, D), dtype=np.complex128)
+    for nodes, colors in bipartite_components:
+        u_vec = np.zeros(N, dtype=float)
+        u_vec[nodes] = colors * np.sqrt(s[nodes] / float(np.sum(s[nodes])))
+        v = A_W @ u_vec
+        Pi_bright_minus += np.outer(v, v)
+
+    Pi_U_plus = np.zeros((D, D), dtype=np.complex128)
+    Pi_U_minus = np.zeros((D, D), dtype=np.complex128)
+    P_interior = np.zeros((N, N), dtype=float)
+
+    for cl in spec_u.clusters:
+        rep_phase = float(np.angle(np.mean(spec_u.eigenvalues[cl])))
+        Qc = Q[:, cl]
+        Pi_c = Qc @ Qc.conj().T
+        if circular_phase_distance(rep_phase, 0.0) < deg_tol:
+            Pi_U_plus += Pi_c
+        elif circular_phase_distance(rep_phase, np.pi) < deg_tol:
+            Pi_U_minus += Pi_c
+        else:
+            P_interior += _projector_transition_matrix(Pi_c, sp, rhos)
+
+    Pi_dark_plus = Pi_U_plus - Pi_perron
+    Pi_dark_minus = Pi_U_minus - Pi_bright_minus
+
+    P_perron = np.clip(_projector_transition_matrix(Pi_perron, sp, rhos), 0.0, None)
+    P_minus_one = np.clip(_projector_transition_matrix(Pi_bright_minus, sp, rhos), 0.0, None)
+    P_dark_plus = np.clip(_projector_transition_matrix(Pi_dark_plus, sp, rhos), 0.0, None)
+    P_dark_minus = np.clip(_projector_transition_matrix(Pi_dark_minus, sp, rhos), 0.0, None)
+    P_interior = np.clip(P_interior, 0.0, None)
+
+    return SzegedyComponents(
+        P_total=P_norm,
+        P_raw_total=P_raw,
+        P_raw_perron=P_perron,
+        P_raw_bright_interior=P_interior,
+        P_raw_bright_minus_one=P_minus_one,
+        P_raw_dark_plus=P_dark_plus,
+        P_raw_dark_minus=P_dark_minus,
+        spectrum=spec,
+        used_schur_fallback=True,
+        fallback_reason=reason,
+    )
 
 
 def szegedy_infinite_time_average(
@@ -296,17 +547,41 @@ def szegedy_infinite_time_average(
     deg_tol: float = DEFAULT_DEG_TOL,
     spectrum: SzegedySpectrum | None = None,
     return_components: bool = False,
+    gap_tol: float = DEFAULT_GAP_TOL,
+    allow_schur_fallback: bool = True,
 ) -> np.ndarray | SzegedyComponents:
     """Compute exact Weighted Grover ``P_bar(inf)`` in O(N^3) time and O(N^2) memory.
 
-    Never allocates any D x D matrix. Explicitly groups degenerate eigenvalues of
-    ``T_W`` within ``deg_tol`` into joint Bright eigenprojectors before squaring/tracing.
+    Never allocates any D x D matrix on well-conditioned graphs. Automatically guards
+    against weak-bridge / near-bipartite cancellation (``min(1 - |lambda|) < gap_tol``)
+    and verifies row-sum conservation (``1.0 ± 1e-9``) and non-negativity (``>= -1e-9``)
+    before any clipping, falling back to the exact Schur solver if numerical instability
+    is detected.
     """
-    W = W_or_graph.weights if isinstance(W_or_graph, CommunityGraph) else np.asarray(W_or_graph, dtype=float)
-    W = 0.5 * (W + W.T)
-    W = np.maximum(W, 0.0)
+    W_raw = W_or_graph.weights if isinstance(W_or_graph, CommunityGraph) else np.asarray(W_or_graph, dtype=float)
+    W = _validate_weight_matrix(W_raw, allow_zero_strength=False)
 
     spec = szegedy_spectral_decomposition(W, deg_tol=deg_tol) if spectrum is None else spectrum
+
+    if spec.min_spectral_gap < gap_tol:
+        reason = (
+            f"spectral gap min(1 - |lambda|) = {spec.min_spectral_gap:.3e} < gap_tol={gap_tol:.1e}"
+        )
+        if allow_schur_fallback:
+            return _szegedy_schur_fallback(
+                W_or_graph=W_or_graph,
+                W_sym=W,
+                spec=spec,
+                init=init,
+                normalization=normalization,
+                deg_tol=deg_tol,
+                return_components=return_components,
+                reason=reason,
+            )
+        raise RuntimeError(
+            f"Szegedy O(N^3) solver aborted ({reason}) and allow_schur_fallback=False."
+        )
+
     N = spec.num_nodes
     d = spec.degrees.astype(float)
     s = spec.strengths
@@ -334,8 +609,6 @@ def szegedy_infinite_time_average(
             return np.zeros((N, N), dtype=float)
         Uc = U_evec[:, indices]  # (N, r)
         r = Uc.shape[1]
-        # For |alpha_a> = A_W |u_a>, <j->l | alpha_a> = sqrt(w_{jl}/s_j) u_{j, a}.
-        # Output Gram G^(j)_{ab} = sum_{l~j} (w_{jl}/s_j) u_{j,a} u_{j,b} = u_{j,a} u_{j,b}.
         G = Uc[:, :, np.newaxis] * Uc[:, np.newaxis, :]  # (N, r, r)
         if init == "incoherent_ports":
             R_mat = G / d[:, np.newaxis, np.newaxis]
@@ -344,11 +617,10 @@ def szegedy_infinite_time_average(
         elif init == "weighted_superposition":
             R_mat = G
         elif init == "uniform_superposition":
-            # <alpha_a | psi_i^unif> = c_scale[i] * u_{i, a}
             R_mat = G * (c_scale * c_scale)[:, np.newaxis, np.newaxis]
         else:
             raise ValueError(f"Unsupported init: {init!r}")
-        return np.clip(R_mat.reshape(N, r * r) @ G.reshape(N, r * r).T, 0.0, None)
+        return R_mat.reshape(N, r * r) @ G.reshape(N, r * r).T
 
     P_perron = _edge_boundary_cluster(spec.plus_one_indices)
     P_minus_one = _edge_boundary_cluster(spec.minus_one_indices)
@@ -365,7 +637,6 @@ def szegedy_infinite_time_average(
         U_s = U_evec[:, single_idx]              # (N, m)
         U_s2 = U_s * U_s                         # (N, m)
         denom = 2.0 * (1.0 - lam * lam)          # (m,)
-        # G_out[j, a] = [(1 - 2 lam_a^2) u_{j,a}^2 + (W_div_s @ u_a^2)_j] / (2(1 - lam_a^2))
         G_out = ((1.0 - 2.0 * lam * lam)[np.newaxis, :] * U_s2 + (W_div_s @ U_s2)) / denom[np.newaxis, :]
 
         if init == "incoherent_ports":
@@ -386,7 +657,6 @@ def szegedy_infinite_time_average(
         else:
             raise ValueError(f"Unsupported init: {init!r}")
 
-        # Factor of 2 accounts for both e^{+i theta} and e^{-i theta} eigenspaces
         P_interior += 2.0 * (R_in @ G_out.T)
 
     # Degenerate interior clusters (r > 1): joint r x r eigenprojectors for e^{+i theta} and e^{-i theta}
@@ -396,7 +666,6 @@ def szegedy_infinite_time_average(
         r = Uc.shape[1]
         denom = 2.0 * (1.0 - lam * lam)
 
-        # Pairwise products U_pair[j, a, b] = u_{j, a} u_{j, b} -> reshape (N, r^2)
         U_pair = (Uc[:, :, np.newaxis] * Uc[:, np.newaxis, :]).reshape(N, r * r)
         G_cl = ((1.0 - 2.0 * lam * lam) * U_pair + (W_div_s @ U_pair)) / denom  # (N, r^2)
 
@@ -426,8 +695,6 @@ def szegedy_infinite_time_average(
 
         P_interior += 2.0 * (R_cl @ G_cl.T)
 
-    P_interior = np.clip(P_interior, 0.0, None)
-
     # Dark subspaces Pi_{dark,+} (sigma=-1, K_+) and Pi_{dark,-} (sigma=+1, K_-)
     if init == "weighted_superposition":
         P_dark_plus = np.zeros((N, N), dtype=float)
@@ -446,7 +713,38 @@ def szegedy_infinite_time_average(
     else:
         raise ValueError(f"Unsupported init: {init!r}")
 
-    P_raw = np.clip(P_perron + P_minus_one + P_interior + P_dark_plus + P_dark_minus, 0.0, None)
+    P_raw_unclipped = P_perron + P_minus_one + P_interior + P_dark_plus + P_dark_minus
+
+    # Strict pre-clip numerical accuracy guard: never hide cancellation failures behind np.clip
+    components_list = (P_raw_unclipped, P_perron, P_minus_one, P_interior, P_dark_plus, P_dark_minus)
+    all_finite = all(bool(np.all(np.isfinite(m))) for m in components_list)
+    if all_finite:
+        min_entry = min(float(np.min(m)) for m in components_list)
+        max_row_err = float(np.max(np.abs(P_raw_unclipped.sum(axis=1) - 1.0)))
+    else:
+        min_entry = float("-inf")
+        max_row_err = float("inf")
+
+    if (not all_finite) or (min_entry < -PROB_MIN_ENTRY_TOL) or (max_row_err > PROB_ROW_SUM_TOL):
+        reason = (
+            f"pre-clip numerical accuracy guard triggered "
+            f"(max_row_sum_err={max_row_err:.3e}, min_entry={min_entry:.3e}, "
+            f"min_spectral_gap={spec.min_spectral_gap:.3e})"
+        )
+        if allow_schur_fallback:
+            return _szegedy_schur_fallback(
+                W_or_graph=W_or_graph,
+                W_sym=W,
+                spec=spec,
+                init=init,
+                normalization=normalization,
+                deg_tol=deg_tol,
+                return_components=return_components,
+                reason=reason,
+            )
+        raise RuntimeError(f"Szegedy O(N^3) solver failed: {reason}.")
+
+    P_raw = np.clip(P_raw_unclipped, 0.0, None)
     P_norm = normalize_transition_matrix(P_raw, spec.degrees, normalization=normalization)
 
     if not return_components:
@@ -455,12 +753,14 @@ def szegedy_infinite_time_average(
     return SzegedyComponents(
         P_total=P_norm,
         P_raw_total=P_raw,
-        P_raw_perron=P_perron,
-        P_raw_bright_interior=P_interior,
-        P_raw_bright_minus_one=P_minus_one,
-        P_raw_dark_plus=P_dark_plus,
-        P_raw_dark_minus=P_dark_minus,
+        P_raw_perron=np.clip(P_perron, 0.0, None),
+        P_raw_bright_interior=np.clip(P_interior, 0.0, None),
+        P_raw_bright_minus_one=np.clip(P_minus_one, 0.0, None),
+        P_raw_dark_plus=np.clip(P_dark_plus, 0.0, None),
+        P_raw_dark_minus=np.clip(P_dark_minus, 0.0, None),
         spectrum=spec,
+        used_schur_fallback=False,
+        fallback_reason=None,
     )
 
 
@@ -512,17 +812,61 @@ def compute_effective_resistances(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Compute combinatorial Laplacian L, Moore-Penrose L^+, and pairwise effective resistances R_eff.
 
-    Self-loops are ignored in L (effective resistance depends only on simple edges).
+    Explicitly detects connected components of the simple graph ``W_simple`` (self-loops
+    ignored in ``L``), computes ``L^+`` per connected component with component-level
+    gap-aware thresholding, and assigns ``R_eff[i, j] = np.inf`` for vertices in different
+    components (so any ``1 / R_eff`` kernel yields ``0.0`` across disconnected components).
     """
-    W_simple = np.asarray(W, dtype=float).copy()
-    W_simple = 0.5 * (W_simple + W_simple.T)
+    W_simple = _validate_weight_matrix(W, allow_zero_strength=True).copy()
     np.fill_diagonal(W_simple, 0.0)
+    N = W_simple.shape[0]
     L = np.diag(W_simple.sum(axis=1)) - W_simple
-    L_pinv = np.linalg.pinv(L, rcond=1e-12)
-    diag = np.diag(L_pinv)
-    R_eff = diag[:, np.newaxis] + diag[np.newaxis, :] - 2.0 * L_pinv
-    R_eff = np.maximum(0.5 * (R_eff + R_eff.T), 0.0)
+    L = 0.5 * (L + L.T)
+
+    n_comp, labels = connected_components(W_simple > 0.0, directed=False, return_labels=True)
+    L_pinv = np.zeros((N, N), dtype=float)
+    R_eff = np.full((N, N), np.inf, dtype=float)
     np.fill_diagonal(R_eff, 0.0)
+
+    for comp_id in range(int(n_comp)):
+        idx = np.flatnonzero(labels == comp_id)
+        if len(idx) <= 1:
+            continue
+
+        L_c = L[np.ix_(idx, idx)]
+        L_c = 0.5 * (L_c + L_c.T)
+        evals_c = np.linalg.eigvalsh(L_c)
+
+        # On a connected component of size >= 2, evals_c[0] is the unique zero mode (constant
+        # vector) and evals_c[1:] are strictly positive. Set component-level gap-aware rcond
+        # strictly below the Fiedler ratio so weak bridges are not falsely truncated.
+        scale_max = float(evals_c[-1])
+        fiedler = float(evals_c[1])
+        if scale_max <= 0.0:
+            continue
+
+        if fiedler <= 1e-15 * scale_max:
+            warnings.warn(
+                f"Connected component {comp_id} has near-zero Fiedler eigenvalue "
+                f"{fiedler:.3e} (max={scale_max:.3e}); L^+ may be ill-conditioned.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            rcond_c = 1e-15
+        else:
+            rcond_c = min(1e-12, 0.5 * (fiedler / scale_max))
+
+        L_c_pinv = np.linalg.pinv(L_c, rcond=rcond_c)
+        L_c_pinv = 0.5 * (L_c_pinv + L_c_pinv.T)
+
+        diag_c = np.diag(L_c_pinv)
+        R_c = diag_c[:, np.newaxis] + diag_c[np.newaxis, :] - 2.0 * L_c_pinv
+        R_c = np.maximum(0.5 * (R_c + R_c.T), 0.0)
+        np.fill_diagonal(R_c, 0.0)
+
+        L_pinv[np.ix_(idx, idx)] = L_c_pinv
+        R_eff[np.ix_(idx, idx)] = R_c
+
     return L, L_pinv, R_eff
 
 

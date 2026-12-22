@@ -1,7 +1,7 @@
 \documentclass[10pt,twocolumn,a4paper]{article}
 
-\usepackage[margin=1.65cm,top=1.25cm,bottom=1.30cm,columnsep=0.50cm]{geometry}
-\usepackage[utf8]{inputenc}
+\usepackage[margin=1.42cm,top=1.02cm,bottom=1.05cm,columnsep=0.44cm]{geometry}
+\ifdefined\XeTeXversion\else\usepackage[utf8]{inputenc}\fi
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
@@ -14,6 +14,7 @@
 \usepackage{caption}
 \usepackage{enumitem}
 \usepackage{stfloats}
+\usepackage{microtype}
 
 \definecolor{tumblue}{HTML}{0065BD}
 \definecolor{slate}{HTML}{334155}
@@ -27,117 +28,114 @@
   pdfauthor={Nofil Habib}
 }
 
-\titleformat{\section}{\normalfont\normalsize\bfseries\color{tumblue}}{\thesection.}{0.45em}{}
-\titlespacing*{\section}{0pt}{4pt plus 1pt minus 0.8pt}{1.5pt plus 0.3pt}
-\captionsetup{font=footnotesize,labelfont=bf,skip=2pt}
-\setlist[itemize]{leftmargin=1.0em,nosep,topsep=1.0pt}
-\setlength{\parskip}{1.2pt}
+\titleformat{\section}{\normalfont\normalsize\bfseries\color{tumblue}}{\thesection.}{0.40em}{}
+\titlespacing*{\section}{0pt}{2.8pt plus 0.5pt minus 0.4pt}{0.9pt plus 0.2pt}
+\captionsetup{font=footnotesize,labelfont=bf,skip=1.2pt}
+\setlist[itemize]{leftmargin=0.88em,nosep,topsep=0.4pt}
+\setlength{\parskip}{0.6pt}
 \setlength{\parindent}{0pt}
-\setlength{\textfloatsep}{5pt plus 1.2pt minus 1.2pt}
-\setlength{\dbltextfloatsep}{5.5pt plus 1.2pt minus 1.2pt}
-\renewcommand{\dbltopfraction}{0.86}
+\setlength{\textfloatsep}{4.6pt plus 0.8pt minus 0.6pt}
+\setlength{\dbltextfloatsep}{5.2pt plus 0.8pt minus 0.6pt}
+\renewcommand{\dbltopfraction}{0.92}
 \renewcommand{\bottomfraction}{0.45}
-\renewcommand{\dblfloatpagefraction}{0.8}
+\renewcommand{\dblfloatpagefraction}{0.85}
 \setcounter{dbltopnumber}{3}
+\linespread{0.96}
 \pagestyle{empty}
 
 \begin{document}
 
 \twocolumn[{%
   \begin{center}
-    {\Large\bfseries Spectral Degeneracy, Dark Subspaces, and Multiscale\\[2pt]
+    {\Large\bfseries Spectral Degeneracy, Dark Subspaces, and Multiscale\\[1pt]
     Community Detection in Weighted Discrete-Time Quantum Walks\par}
-    \vspace{2.5pt}
+    \vspace{1.5pt}
     {\normalsize\itshape\color{slate} Bachelor's Thesis Proposal (B.Sc.\ Physics, Technical University of Munich)\par}
-    \vspace{2pt}
+    \vspace{1pt}
     {\small\textbf{Nofil Habib}\par}
   \end{center}
-  \vspace{1.5pt}
+  \vspace{0.5pt}
   \begin{center}
-    \begin{minipage}{0.96\textwidth}
+    \begin{minipage}{0.98\textwidth}
       \footnotesize
-      \textbf{Abstract.} Discrete-time quantum walks (DTQWs) yield a time-scale-invariant community-detection kernel via the infinite-time-averaged transition matrix $\bar{P}(\infty)$. While Mukai and Hatano~\cite{mukai2020} showed that a Fourier coin beats a Grover coin on unweighted planar graphs due to Grover's degenerate $\pm 1$ eigenspace, real networks are weighted, non-planar, and multiscale. Using a verified codebase (56 unit tests; exact $N\times N$ Szegedy solver: $N=1000, D>120{,}000$ in $1.20\,\text{s}$), we uncover a two-regime reversal for the Weighted Grover (Szegedy) walk: at moderate coupling, its coherent Bright spectral kernel drives a sharp multiscale gain over Fourier DTQWs, all 84 classical/lazy random walks, and dense $1/R_{\text{eff}}$ kernels (worst-F1 $0.989$ Bright-only, $0.896$ mixed vs.\ $0.472$ CRW, $0.738$ $1/R_{\text{eff}}$); under bridge over-coupling ($w_{\text{out}}/w_{\text{in}}\ge 2$) and overlapping SEC 13F portfolios, its $(D-2N+1)$-dim dark subspace stabilizes recovery where Bright-only degrades.
+      \textbf{Abstract.} Discrete-time quantum walks (DTQWs) yield a time-scale-invariant community kernel via the infinite-time average $\bar{P}(\infty)$. On Mukai and Hatano's unweighted planar graph~\cite{mukai2020}, all methods reach $\text{ARI}=1.0$ spectrally while Fourier leads on Mukai's $q=1/D$ threshold; real networks, however, are weighted, non-planar, and multiscale. Using a verified codebase ($90$ unit tests; exact $N\times N$ Szegedy solver: $N=1000, D>120{,}000$ in median $1.47\,\text{s}$, $231\,\text{MB}$ traced / $1.01\,\text{GB}$ RSS vs.\ $218.7\,\text{GB}$ dense), we establish a two-regime mechanism for Weighted Grover (Szegedy) walks on connected, non-bipartite simple graphs: at moderate multiscale coupling ($[5,15,40]$, $100$ seeds), its $(2N-1)$-dim Bright kernel---matching the classical Squared-Eigenvector kernel $\sum_k u_{ki}^2 u_{kj}^2$ ($\text{ARI}/\text{WF1}=0.990/0.980$)---beats Reg.\ Spectral ($0.704/0.566$), $1/R_{\text{eff}}$ ($0.788/0.703$), oracle CRW/Lazy-RW ($0.622/0.430$), and Direct $W$ ($0.616/0.417$); under bridge over-coupling ($w_{\text{out}}/w_{\text{in}}=2,3$) and noisy US equity or cleaned SEC 13F graphs, its $(D-2N+1)$-dim Dark subspace stabilizes recovery where Bright-only and Squared-Eigenvector kernels degrade.
     \end{minipage}
   \end{center}
-  \vspace{3.5pt}
+  \vspace{2.0pt}
   \hrule height 0.5pt
-  \vspace{4.5pt}
+  \vspace{3.0pt}
 }]
 
 \begin{figure*}[b]
   \centering
-  \includegraphics[width=0.93\textwidth]{../outputs/port_ordering_sensitivity.png}
-  \caption{\textbf{Port-ordering sensitivity of Fourier DTQW on the 21-node Mukai network ($D=78$, 50 random seeds).} All 50 seeds stay non-degenerate ($78/78$) with threshold accuracy $0.984 \pm 0.004$, yet off-diagonal block contrast spans $[2.09, 3.22]$ ($10.7\%$ relative matrix dispersion), with planar CCW geometric ordering ($3.19$) near the 98th percentile. Grover is strictly permutation-invariant ($\max|\Delta\bar{P}| = 2.15\times 10^{-16}$; threshold accuracy $0.957$ in panel~b).}
+  \includegraphics[width=0.83\textwidth]{../outputs/port_ordering_sensitivity.png}
+  \caption{\textbf{Port-ordering sensitivity of Fourier DTQW on Mukai-21 ($D=78$, $50$ random seeds).} All $50$ seeds stay non-degenerate ($78/78$; $q=1/D$ Acc $0.984 \pm 0.004$; all methods reach $\text{ARI}=1.0$ spectrally). Off-diagonal contrast on $\bar{P}$ spans $[2.09, 3.22]$ ($2.71\pm 0.24$, $10.7\%$ dispersion; canonical CCW $2.62$), whereas Grover is permutation-invariant ($3.89$; Acc $0.957$). On non-planar graphs, port ambiguity degrades Fourier spectrally: $[5,15,40]$ ARI $0.334\pm 0.110$ vs.\ Grover $1.000$; US Equities $0.913\pm 0.043$ vs.\ $0.959$.}
   \label{fig:ports}
 \end{figure*}
 
 \section{Motivation \& Research Question}
-Classical random walks (CRWs) detect communities only at an unknown stopping horizon $T$: small $T$ fragments large, sparse clusters, whereas large $T$ leaks probability out of small, dense cliques toward $\pi_l \propto k_l$. Mukai and Hatano~\cite{mukai2020} replaced CRWs with the degree-normalized infinite-time average $\bar{P}(\infty)$ of a flip-flop DTQW ($U = SC$, $S|i\to j\rangle = |j\to i\rangle$) on the arc Hilbert space $\mathcal{H} = \bigoplus_{i=1}^N \mathcal{H}_i$ ($\dim\mathcal{H} = D = \sum_i k_i = 2M$). On unweighted planar graphs, the non-degenerate Fourier coin $C_i^F$ revealed communities, whereas the Grover coin $C_i^G$ suffered strong self-localization driven by degenerate $\pm 1$ loop eigenstates~\cite{higuchi2014}.
+Classical random walks (CRWs) struggle on multiscale networks: across $T=1\dots 100$ on weighted $[5,15,40]$ graphs, CRW spectral ARI stays flat ($0.622\to 0.582$), reflecting a structural multiscale limitation across timescales rather than merely a poorly chosen horizon $T$. Mukai and Hatano~\cite{mukai2020} replaced CRWs with the degree-normalized infinite-time average $\bar{P}(\infty)$ of a flip-flop DTQW ($U=SC$, $S|i\to j\rangle=|j\to i\rangle$) on $\mathcal{H}=\bigoplus_{i=1}^N\mathcal{H}_i$ ($\dim\mathcal{H}=D=\sum_i d_i=2M$). On Mukai-21, all methods reach $\text{ARI}=1.0$ spectrally, whereas Fourier leads on Mukai's $q=1/D$ threshold because unweighted Grover exhibits self-localization from degenerate $\pm 1$ loop eigenstates~\cite{higuchi2014}.
 
-This thesis investigates a \emph{regime extension} of Mukai and Hatano~\cite{mukai2020} to complex networks that are simultaneously (i)~\textbf{weighted}, (ii)~\textbf{non-planar} (no canonical port ordering), and (iii)~\textbf{multiscale} (small, fast-mixing cliques embedded alongside large, slow-mixing sparse communities).
+This thesis investigates a \emph{regime extension} of~\cite{mukai2020} to (i)~\textbf{weighted}, (ii)~\textbf{non-planar} (no canonical port ordering), and (iii)~\textbf{multiscale} networks via the Weighted Grover (Szegedy) coin $C_i^{(w)} = 2|w_i\rangle\langle w_i| - I_{d_i}$, $|w_i\rangle = \sum_{j\sim i}\sqrt{w_{ij}/s_i}\,|i\to j\rangle$ ($s_i=\sum_j w_{ij}$)~\cite{szegedy2004}.
 
-\textbf{Core Hypothesis.} \emph{On weighted multiscale graphs, the Mukai--Hatano hierarchy reverses through a two-regime spectral division of labor once diagonal self-return is removed ($A = \frac{1}{2}(\bar{P}+\bar{P}^T)$, $A_{ii}=0$). Under maximal-mixed initialization $\rho_i(0)=\frac{1}{d_i}P_i$, the Weighted Grover (Szegedy) walk~\cite{szegedy2004} splits into a $(2N-1)$-dim Bright space and a $(D-2N+1)$-dim Dark Subspace $\ker(B)\oplus\ker(|B|)$: (i)~at moderate coupling, the Bright spectral kernel resolves separated timescales without classical $\lambda^T$ decay (whereas pure $|\psi_i^{(w)}\rangle$ has $\Pi_{\text{dark}}|\psi_i^{(w)}\rangle=0$); (ii)~under strong over-coupling or overlapping style graphs, the Dark Subspace amplifies local contrast and stabilizes communities where Bright-only degrades.}
+\textbf{Core Hypothesis.} \emph{Once diagonal self-return is removed ($A=\text{affinity\_from\_transition}(\bar{P})$, $A_{ii}=0$), Weighted Grover beats classical baselines on weighted multiscale graphs via a two-regime spectral division of labor. For connected, non-bipartite simple graphs under $\rho_i(0)=\frac{1}{d_i}P_i$, $U=SC^{(w)}$ splits into a $(2N-1)$-dim Bright space and a $(D-2N+1)$-dim Dark Subspace $\ker(B)\oplus\ker(|B|)$ (adding $N$ self-loops expands $\Pi_{\text{dark},-}$ by $N$): (i)~at moderate coupling, the Bright kernel---analytically matched by Squared-Eigenvector $\sum_k u_{ki}^2 u_{kj}^2$---resolves separated timescales; (ii)~under bridge over-coupling or noisy real graphs, the Dark Subspace stabilizes recovery where Bright-only and Squared-Eigenvector degrade.}
 
 \section{Preliminary Results}
-Our deterministic codebase (\texttt{dtqw}, 56 offline unit tests incl.\ independent $2M\times 2M$ brute-force checks) matches Schur decomposition to $\le 3\times 10^{-12}$ via an exact $O(N^3)/O(N^2)$ Szegedy solver ($N=1000, D > 120{,}000$ in $1.20\,\text{s}$, $238.7\,\text{MB}$ RAM; no Krylov). Default runs use $\rho_i(0)=\frac{1}{d_i}P_i$ (exact $d_i$-detailed balance), ablated against $\rho_i^{(w)}(0)=\frac{1}{s_i}W_i$ and Bright-only $|\psi_i^{(w)}\rangle$ (Table~\ref{tab:summary}).
-
-Four verified findings anchor the thesis:
+Our deterministic codebase (\texttt{dtqw}, $90$ offline unit tests incl.\ standalone $2M\times 2M$ checks) implements an exact $O(N^3)/O(N^2)$ Szegedy solver verified against dense Schur for $N\le 60$ (Frobenius err $3.92\times 10^{-16}$, with automatic Schur fallback for tiny spectral gaps). At $N=1000$ ($D=121{,}134$), median runtime ($5$ trials) is $1.47\,\text{s}$ (IQR $0.002\,\text{s}$), using $231\,\text{MB}$ traced / $1.01\,\text{GB}$ RSS vs.\ $218.7\,\text{GB}$ dense. Default runs use $\rho_i(0)=\frac{1}{d_i}P_i$ ($d_i$-detailed balance), ablated against $\rho_i^{(w)}(0)=\frac{1}{s_i}W_i$, Bright-only $|w_i\rangle$, Bright Component, and classical kernels (Table~\ref{tab:summary}). Four verified findings anchor the thesis:
 \begin{itemize}
-  \item \textbf{Fourier port-ordering bias:} On non-planar graphs, Fourier walks depend on arbitrary neighbor indexing (Fig.~\ref{fig:ports}) and ignore weights, trailing Weighted Grover by $\sim 7\times$ in contrast on RMT US equities ($4.18$ vs.\ $28.64$) and collapsing on small multiscale cliques ($\text{F1}(5)=0.062$).
-  \item \textbf{Dark subspace, Effective Resistance bridge \& Phase-Grover:} On connected non-bipartite graphs, the $(D-2N+1)$-dim Dark Subspace ($371 = 186 + 185$ on Stage 1 for $N=60, D=490$; Bright dim $2N-1=119$) splits into $+1$ $\ker(B)$ and $-1$ $\ker(|B|)$. The exact identity $(\Pi_{\text{dark},+})_{ee} = 1 - w_e R_{\text{eff}}(e)$ bridges $+1$-Dark projection directly to classical edge leverage scores and cycle space. Since $\Pi_{\text{dark},+}P_j|\pi\rangle = 0$ (zero cross-interference at $\lambda=+1$), Phase-Grover $C_i^{(w)}(\theta) = (1-e^{i\theta})|w_i\rangle\langle w_i|-I$ lifts one degeneracy ($120\to 121$ distinct evals, detaching $|\pi\rangle$) and stays $O((\theta-\pi)^2)$-continuous at $\theta\to\pi$. Lazy self-loops ($w_{ii}=\alpha s_i$, $p_{\text{lazy}}=\alpha/(1+\alpha)$) keep $\Pi_{\text{dark},+}$ invariant while growing $\Pi_{\text{dark},-}$ by $N$, proving Louvain's 5-vs-6 equity merge is a resolution-limit effect ($\text{ARI}=0.959$ at res.\ $1.15$).
-  \item \textbf{Two-regime Bright/Dark ablation \& baselines:} On weighted $[5,15,40]$ (Fig.~\ref{fig:multiscale}), all 84 strength-normalized Classical/Lazy RW configs ($A_{ii}=0$) cap at $\text{WF1}=0.472$ and dense $1/R_{\text{eff}}$ at $0.738$, whereas Bright-only $|\psi_i^{(w)}\rangle$ hits $0.989$ ($\text{ARI}=0.994$), full $\rho_i=\frac{1}{d_i}P_i$ gets $0.896$ ($\rho_i^{(w)}$: $1.000$), and Dark-only fails alone ($0.171$)---showing the Bright spectral kernel drives moderate-coupling multiscale recovery. Under bridge over-coupling ($w_{\text{out}}/w_{\text{in}}=2\text{--}3$), Bright-only ($\text{ARI}=0.526/0.565$), $\rho_i^{(w)}$ ($0.634/0.605$, loading heavy bridges), and $1/R_{\text{eff}}$ ($0.357/0.274$) degrade while full $\frac{1}{d_i}P_i$ holds $\text{ARI}=0.793/0.794$ ($\text{WF1}=0.637/0.652$) with $3\text{--}4\times$ higher local contrast.
-  \item \textbf{Real-world boundaries:} On live SEC 13F co-ownership data, full and Bright-only Weighted Grover isolate \texttt{Biotech\_Clique} ($\text{F1}=0.923$, $12/12$ pure vs.\ $0.875$ baselines), while Dark activation lifts overlapping-style $\text{MacroF1}$ ($0.626$ full, $0.665$ Dark-only vs.\ $0.519$ Bright-only, $0.493$ $\rho_i^{(w)}$ and $1/R_{\text{eff}}$). Sparse Ledoit--Wolf partial correlations (Direct Louvain $\text{ARI}=1.000$) and overlapping 13F portfolios still favor Direct $W$ or CRW.
+  \item \textbf{Non-planar port-ordering bias:} On Mukai-21, canonical CCW contrast is $2.62$ vs.\ random $2.71\pm 0.24$ (Grover $3.89$; Fig.~\ref{fig:ports}), with $\text{ARI}=1.0$ spectrally for all methods. On non-planar graphs, arbitrary port indexing degrades Fourier spectrally: $[5,15,40]$ gives Fourier $\text{ARI}=0.334\pm 0.110$ ($50$s) vs.\ Grover $1.000$; US Equities gives $0.913\pm 0.043$ ($25$s) vs.\ $0.959$ (contrast on $A$: $4.18$ vs.\ $28.64$, descriptive only).
+  \item \textbf{Dark subspace, $R_{\text{eff}}$ \& Phase-Grover:} On connected, non-bipartite simple graphs, the $(D-2N+1)$-dim Dark space ($371=186+185$ on Stage 1, Bright $2N-1=119$) satisfies $(\Pi_{\text{dark},+})_{ee}=1-w_e R_{\text{eff}}(e)$ (Foster's theorem). Because $\Pi_{\text{dark},+}P_j|\pi\rangle=0$, Phase-Grover $C_i^{(w)}(\theta)=(1-e^{i\theta})|w_i\rangle\langle w_i|-I_{d_i}$ lifts one degeneracy ($120\to 121$) and is $O((\theta-\pi)^2)$-continuous at $\theta\to\pi$. Lazy self-loops ($w_{ii}=\alpha s_i$) keep $\Pi_{\text{dark},+}$ invariant while expanding $\Pi_{\text{dark},-}$ by $N$; Stage 1 Louvain's 5-vs-6 merge is consistent with a resolution-limit effect ($\text{ARI}=0.959$ at oracle $\text{res}=1.15$).
+  \item \textbf{Two-regime mechanism ($100$ seeds):} On moderate $[5,15,40]$ (Fig.~\ref{fig:multiscale}), Bright-only ($0.989/0.984$), Bright Component ($0.990/0.986$), and Squared-Evec $\sum_k u_{ki}^2 u_{kj}^2$ ($0.990/0.980$) match Full ($0.971/0.958$, $\rho_i^{(w)}$ $0.995/0.994$), beating Reg.\ Spectral $\tau=\bar{s}$ ($0.704/0.566$), $1/R_{\text{eff}}$ ($0.788/0.703$), oracle CRW ($0.622/0.430$; $73$-cfg $15$s oracle $0.651/0.472$), and Direct $W$ ($0.616/0.417$). At over-coupling ($w_{\text{out}}/w_{\text{in}}=2,3$; cut ratio $0.125/0.187$), Full holds $\text{ARI}=0.583/0.562$ vs.\ Bright-only $0.484/0.429$ ($p=5.4\times 10^{-8}, 1.6\times 10^{-9}$), same-init Bright Component $0.525/0.496$ ($+0.058/+0.066$, $p\le 2.4\times 10^{-6}$), and Reg.\ Spec $0.368/0.310$; Worst-F1 is tied across Full ($0.349/0.376$), Bright ($0.318/0.350$), Bright Comp ($0.359/0.415$), and Reg.\ Spec ($0.261/0.310$; $2\bar{s}$: $0.339/0.368$), well above $1/R_{\text{eff}}$ ($0.058/0.066$) and Direct $W$ ($0.051/0.060$).
+  \item \textbf{Noisy Equities \& Cleaned SEC 13F:} On US Equities Stage 1, Squared-Evec collapses ($0.399$) and Bright-only drops on $100$-iter block bootstrap ($0.739$) and $k=8$ ($0.735$), while Full holds $0.881$ $[0.869,0.892]$ and $0.959$ across $k\in\{3..8\}$ (boundaries: Reg.\ Spec leads boot $0.907$; CRW ties $0.876$; Stage 2 \texttt{clip\_zero} Grover $0.839$ vs.\ $0.842$). On aligned SEC 13F (\texttt{2026-09-30}, $23$ filers, $82$ true equities from $30{,}190$ aligned rows minus $837$ debt / $3{,}114$ ETF rows $\to 5{,}542$ unique equities; \texttt{manager\_idf\_cosine} passive energy $0.1390\to 0.0954$; external GICS shuffle diff $7.77\times 10^{-16}$, $40$-perm $p=0.0244$), Binary Biotech reaches $\text{ARI}=0.838, \text{F1}=0.909$ ($15/15$ recall; tied by CRW/Fourier; Dark-only $0.789$), while Bright-only, Squared-Evec, Reg.\ Spec, $1/R_{\text{eff}}$, and Direct $W$ collapse ($\approx -0.11$). Boundaries: $4$-group GICS ($0.188$ vs.\ $0.195$) and Manager--Manager ($0.409$ vs.\ $0.450$).
 \end{itemize}
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.93\textwidth]{../outputs/multiscale_rw_vs_dtqw.png}
-  \caption{\textbf{Multiscale $[5,15,40]$ benchmark (weighted, 15 seeds): time-scale-invariant DTQW $\bar{P}(\infty)$ vs.\ Classical RW($T$).} Weighted Grover ($\rho_i=\frac{1}{d_i}P_i$, $\alpha=0$) reaches $\text{ARI}=0.925$, $\text{WorstF1}=0.896$ (Bright-only $|\psi_i^{(w)}\rangle$: $0.994/0.989$), outperforming all 84 strength-normalized Classical \& Lazy RW configs (best $\text{WorstF1}=0.472$ at $A_{ii}=0$), Direct $W$ ($0.515$), dense $1/R_{\text{eff}}$ ($0.738$), and Fourier DTQW ($0.062$).}
+  \includegraphics[width=0.80\textwidth]{../outputs/multiscale_rw_vs_dtqw.png}
+  \caption{\textbf{Multiscale $[5,15,40]$ benchmark (weighted, $100$ seeds): DTQW $\bar{P}(\infty)$ vs.\ Classical RW($T$).} CRW spectral ARI stays flat across $T=1\dots 100$ ($0.622\to 0.582$; oracle $\text{WF1}=0.430$ at $T=1$). Weighted Grover ($\rho_i=\frac{1}{d_i}P_i$) reaches $\text{ARI}=0.971$, $\text{WF1}=0.958$ (Bright-only $0.989/0.984$, Squared-Evec $0.990/0.980$), outperforming Reg.\ Spectral ($0.704/0.566$), $1/R_{\text{eff}}$ ($0.788/0.703$), Direct $W$ ($0.616/0.417$), and Fourier ($0.378/0.056$).}
   \label{fig:multiscale}
 \end{figure*}
 
 \begin{table*}[t]
   \centering
   \scriptsize
-  \caption{\textbf{Summary of verified preliminary benchmarks} (identical $A=\frac{1}{2}(M+M^T)$, $A_{ii}=0$ spectral clustering; 56 tests passing).}
+  \caption{\textbf{Summary of verified benchmarks} ($A=\text{affinity\_from\_transition}(\bar{P})$, $A_{ii}=0$; $90$ unit tests; oracle-selected configs tagged).}
   \label{tab:summary}
-  \setlength{\tabcolsep}{3.5pt}
-  \begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.35cm} >{\raggedright\arraybackslash}p{3.35cm} >{\raggedright\arraybackslash}p{5.70cm} >{\raggedright\arraybackslash}p{5.50cm} @{}}
+  \setlength{\tabcolsep}{2.8pt}
+  \begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.15cm} >{\raggedright\arraybackslash}p{3.40cm} >{\raggedright\arraybackslash}p{6.15cm} >{\raggedright\arraybackslash}p{5.80cm} @{}}
     \toprule
-    \textbf{Benchmark} & \textbf{Setup} & \textbf{DTQW Result ($\bar{P}(\infty)$, $\rho_i=\frac{1}{d_i}P_i$)} & \textbf{Classical Baselines \& Boundaries} \\
+    \textbf{Benchmark} & \textbf{Setup} & \textbf{Weighted Grover / DTQW ($\rho_i=\frac{1}{d_i}P_i$)} & \textbf{Classical Baselines \& Candid Boundaries} \\
     \midrule
-    1.\ Mukai Repro \& Port Sweep & $N=21$, $D=78$; 50 random port seeds (Fig.~\ref{fig:ports}) & Exact $\pm 1$ Grover mult.\ ($20, 18$); Fourier contrast $2.71\pm0.24$, $10.7\%$ disp.; geom.\ $3.19$ & Degree-rewired null drops contrast $2.67 \to 1.01$; port-avg $\langle\bar{P}\rangle$ restores symmetry ($\text{Acc}=0.986$). \\
-    \addlinespace[1pt]
-    2.\ US Equities (Stage 1 RMT) & 60 stocks, 6 GICS sectors, $T_{\text{obs}}=752$, $\gamma=2$, $D=490$ (5 MP modes) & W.\ Grover: Contr.\ $28.64$ (Bright-only $10.71$, Dark $61.5$) vs.\ Fourier $4.18$; $\text{ARI}=0.959$; $371$-dim dark ($186+185$), $120\to 121$ evals & Direct Spec.\ on $W$ drops to $\text{ARI}=0.831$; $1/R_{\text{eff}}$ \& optimal CRW tie $\text{ARI}=0.959$. \emph{Boundary:} Stage 2 Partial Corr.\ Direct Louv.\ $= 1.000$. \\
-    \addlinespace[1pt]
-    3.\ Multiscale $[5,15,40]$ (Fig.~\ref{fig:multiscale}) & $K_5$ + WS(15) + WS(40), 15 seeds, ASPL $1.0/2.1/3.6$; $w_{\text{out}}/w_{\text{in}}\in[0.05,3]$ & Moderate: Bright $|\psi_i^{(w)}\rangle$ $\text{WF1}=0.989$, full $0.896$ (unw.\ Lazy $0.738$, Fourier $0.062/0.054$). Over-coupled ($2\text{--}3$): full $\text{ARI}=0.793$ vs.\ Bright $0.526$ & 84 Classical/Lazy RW configs ($A_{ii}=0$): best $\text{WF1}=0.472$; Direct $W$ $0.515$; dense $1/R_{\text{eff}}$ $0.738$ (collapses to $\text{ARI}=0.274$ at $3.0$). \\
-    \addlinespace[1pt]
-    4.\ SEC EDGAR 13F Co-Ownership & 25 filers (5 archetypes), $N=82$ stocks ($44/14/14/10$), TF-IDF vs.\ raw & TF-IDF cuts passive energy $25\times$; \texttt{Biotech} $\text{F1}=0.923$ ($12/12$ pure, full \& Bright); Dark lifts $\text{MacroF1}$ $0.519\to 0.626$ (Dark-only $0.665$) & \emph{Boundary:} overlapping Tech/Value favor CRW ($T=40$)/Direct $W$ ($\text{MacroF1}=0.678$); $1/R_{\text{eff}}$ \& $\rho_i^{(w)}$ drop to $0.493$; Mgr--Mgr $0.692$ vs.\ $0.639$. \\
+    1.\ Mukai-21 \& Port Sweeps & $N=21, D=78$ ($50$s); non-planar $[5,15,40]$ ($50$s) \& Equities ($25$s) & Mukai-21: Grover $\pm 1$ ($20,18$), inv.\ contr.\ $3.89$; Fourier CCW $2.62$ vs.\ rand $2.71\pm 0.24$. Non-planar ARI: Grover $1.000/0.959$ vs.\ Fourier $0.334/0.913$ & All methods reach $\text{ARI}=1.0$ spectrally on Mukai-21 (Fourier leads $q=1/D$ Acc $0.984\pm 0.004$); rewired null drops Fourier contrast $2.67\to 1.01$. \\
+    \addlinespace[0.3pt]
+    2.\ US Equities (Stage 1 \& 2) & $60$ stocks, $6$ GICS, $T_{\text{obs}}=752$, $\gamma=2$, $D=490$; $100$-iter boot, $k\in\{3..8\}$ & Stage 1: Full $\text{ARI}=0.959$ (all $k$), boot $0.881$ $[0.869,0.892]$; Bright-only drops to $0.739$ (boot) / $0.735$ ($k=8$); $371$-dim dark ($186+185$) & Squared-Evec collapses ($0.399$); Direct $W$ $0.831$ ($k=6$). \emph{Boundaries:} Reg.\ Spec leads boot ($0.907$), CRW ties ($0.876$); Stage 2 (\texttt{clip\_zero}) Grover $0.839$ vs.\ Direct/Reg.\ Spec $0.842$. \\
+    \addlinespace[0.3pt]
+    3.\ Multiscale $[5,15,40]$ & $K_5$+WS(15)+WS(40), $100$s; mod.\ ($0.281$, cut $0.018$) \& over-coupled ($2,3$; cut $0.125,0.187$) & Mod.: Full $0.971/0.958$, $\rho_i^{(w)}$ $0.995/0.994$, Bright $0.989/0.984$, Bright-Comp $0.990/0.986$. Over-cpl.\ ($2/3$): Full ARI $0.583/0.562$ vs.\ Bright $0.484/0.429$ (WF1 $0.349/0.376$ vs.\ $0.318/0.350$) & Mod.: Squared-Evec $0.990/0.980$, $1/R_{\text{eff}}$ $0.788/0.703$, Reg.\ Spec $0.704/0.566$, oracle CRW $0.622/0.430$ (73-cfg 15s oracle $0.651/0.472$), Direct $W$ $0.616/0.417$. Over-cpl.: Reg.\ Spec ARI $0.368/0.310$, $1/R_{\text{eff}}$ $0.276/0.208$. \\
+    \addlinespace[0.3pt]
+    4.\ Cleaned SEC 13F (External GICS) & Aligned \texttt{2026-09-30}, $23$ filers, $82$ true equities ($5{,}542$ clean), \texttt{manager\_idf\_cosine} & Passive energy $0.1390\to 0.0954$; zero circularity (shuffle $7.77\times 10^{-16}$, $p=0.0244$). Binary Biotech: Full ARI $0.838$, F1 $0.909$ ($15/15$ recall), Dark-only $0.789$ & Biotech matched by CRW/Fourier; Bright-only, Squared-Evec, Reg.\ Spec, $1/R_{\text{eff}}$, Direct $W$ collapse ($\text{ARI}\approx -0.11$). \emph{Boundaries:} $4$-group GICS ($0.188$ vs.\ Reg.\ Spec $0.195$), Mgr--Mgr ($0.409$ vs.\ $0.450$). \\
     \bottomrule
   \end{tabular}
 \end{table*}
 
 \section{Proposed Thesis Scope \& Methodology}
-Building on the validated codebase, the thesis comprises three workstreams:
+\textbf{1.\ Analytical Spectral Track (Core).} Formalize the exact decomposition of $\bar{P}(\infty)$ for $U = SC^{(w)}$ on connected, non-bipartite simple graphs into the $(2N-1)$-dim Bright space ($T_W = D_s^{-1/2} W D_s^{-1/2}$~\cite{szegedy2004}; Squared-Evec kernel) and $(D-2N+1)$-dim Dark Subspace $\ker(B)\oplus\ker(|B|)$~\cite{higuchi2014} (plus self-loop shifts of $\Pi_{\text{dark},-}$). Derive bounds linking $(\Pi_{\text{dark},+})_{ee} = 1 - w_e R_{\text{eff}}(e)$ to cut-weight robustness and design coins tuning $\Pi_{\text{dark}}$.
 
-\textbf{1.\ Analytical Spectral Track (Core).} Formalize the exact decomposition of $\bar{P}(\infty)$ for $U = SC^{(w)}$ into the $(2N-1)$-dim Bright Szegedy space governed by $T_W = D_s^{-1/2} W D_s^{-1/2}$~\cite{szegedy2004} and the $(D-2N+1)$-dim Dark Subspace $\ker(B)\oplus\ker(|B|)$~\cite{higuchi2014}. Derive perturbation bounds linking $(\Pi_{\text{dark},+})_{ee} = 1 - w_e R_{\text{eff}}(e)$ to multiscale cut-size robustness, and design higher-rank or edge-phase coins selectively tuning $\Pi_{\text{dark}}$.
+\textbf{2.\ Coin Generalizations \& Open Systems.} Implement higher-rank and edge-phase coins plus Kraus dephasing $\mathcal{E}_p(\rho)$ interpolating unitary walks and CRWs, characterizing $\|\bar{P}(T)-\bar{P}(\infty)\|_F$ via sparse batched/Krylov evolution (optional stretch: Hatano--Nelson non-reciprocal bias).
 
-\textbf{2.\ Coin Generalizations \& Open-System Numerics.} Implement higher-rank and edge-phase coins alongside Kraus dephasing channels $\mathcal{E}_p(\rho)$ interpolating between unitary walks and CRWs, characterizing finite-$T$ convergence $\|\bar{P}(T)-\bar{P}(\infty)\|_F$ via sparse batched/Krylov evolution. As an optional stretch goal, study Hatano--Nelson non-reciprocal edge bias.
-
-\textbf{3.\ Empirical Stress-Testing \& Scaling.} Use the exact $N\times N$ Szegedy solver ($N=1000, D>120{,}000$ in $1.20\,\text{s}$, $238.7\,\text{MB}$ RAM) for rolling-window regime-stability studies on S\&P~500 correlation~\cite{laloux1999} and SEC 13F networks without Krylov approximations, benchmarking against Leiden multiresolution modularity~\cite{traag2019}.
+\textbf{3.\ Empirical Stress-Testing \& Scaling.} Apply the exact $N\times N$ Szegedy solver ($N=1000, D>120{,}000$ in median $1.47\,\text{s}$, $231\,\text{MB}$ traced / $1.01\,\text{GB}$ RSS) to rolling-window S\&P~500~\cite{laloux1999} and cleaned SEC 13F studies, benchmarking against Leiden modularity~\cite{traag2019}.
 
 \section{Work Plan (14 Weeks)}
 \begin{center}
   \vspace{-3pt}
   \scriptsize
-  \setlength{\tabcolsep}{3.5pt}
-  \begin{tabular}{@{}lp{7.0cm}@{}}
+  \setlength{\tabcolsep}{2.6pt}
+  \begin{tabular}{@{}lp{7.35cm}@{}}
     \toprule
     \textbf{Weeks} & \textbf{Milestone} \\
     \midrule
-    1--3 & \textbf{Analytical Framework:} Active \mbox{$(2N-1)$} vs.\ dark \mbox{$(D-2N+1)$} projector bounds and effective-resistance multiscale theory. \\
-    4--7 & \textbf{Coin Design \& Open-System Numerics:} Higher-rank / edge-phase coins, sparse Krylov/batched $\bar{P}(T)$, Kraus dephasing (optional non-reciprocal bias). \\
-    8--11 & \textbf{Large-Scale Empirical Validation:} Exact $N\times N$ Szegedy rolling-window S\&P~500 ($N\ge 500$) \& 13F stability benchmarks. \\
+    1--3 & \textbf{Analytical Framework:} Bright \mbox{$(2N-1)$} vs.\ dark \mbox{$(D-2N+1)$} bounds (connected, non-bipartite graphs) \& Squared-Evec / $R_{\text{eff}}$ theory. \\
+    4--7 & \textbf{Coin Design \& Open Systems:} Higher-rank / edge-phase coins, sparse Krylov/batched $\bar{P}(T)$, Kraus dephasing (optional non-reciprocal bias). \\
+    8--11 & \textbf{Large-Scale Validation:} Exact $N\times N$ Szegedy rolling-window S\&P~500 ($N\ge 500$) \& cleaned SEC 13F stability benchmarks. \\
     12--14 & \textbf{Thesis Writing:} Final figures, reproducibility archive, manuscript drafting and revision. \\
     \bottomrule
   \end{tabular}
@@ -146,7 +144,7 @@ Building on the validated codebase, the thesis comprises three workstreams:
 
 \begin{thebibliography}{5}
 \scriptsize
-\setlength{\itemsep}{0.4pt}
+\setlength{\itemsep}{0.1pt}
 \bibitem{mukai2020} K.~Mukai and N.~Hatano, ``Discrete-time quantum walk on complex networks for community detection,'' \textit{Phys.\ Rev.\ Research} \textbf{2}, 023378 (2020).
 \bibitem{szegedy2004} M.~Szegedy, ``Quantum speed-up of Markov chain based algorithms,'' in \textit{Proc.\ 45th IEEE FOCS}, pp.\ 32--41 (2004).
 \bibitem{higuchi2014} Y.~Higuchi, N.~Konno, I.~Sato, and E.~Segawa, ``Spectral and asymptotic properties of Grover walks on crystal lattices,'' \textit{J.\ Funct.\ Anal.} \textbf{267}, 4197--4235 (2014).

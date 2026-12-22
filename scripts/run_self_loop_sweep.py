@@ -9,18 +9,23 @@ and Stage 0 (raw), comparing Weighted Grover (theta=pi) and Fourier DTQW (weight
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+SCRIPTS_DIR = Path(__file__).resolve().parent
+for _p in (SRC_DIR, SCRIPTS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+from _experiment_utils import json_sanitize, provenance_metadata
 from dtqw.finance import (
     DEFAULT_CACHE_PATH,
     build_stage0_raw_graph,
@@ -231,17 +236,80 @@ def main() -> None:
     U0, _, _, sp0 = build_evolution_operator(g1, coin="weighted_grover")
     P0 = infinite_time_average(U0, sp0, normalization="target_degree", graph=g1)
     aff0 = affinity_from_transition(P0)
-    print("| resolution | ARI(Louv) | NMI(Louv) | #Louv |")
-    print("| :---: | :---: | :---: | :---: |")
+    print("| resolution | ARI(Louv) | NMI(Louv) | #Louv | oracle |")
+    print("| :---: | :---: | :---: | :---: | :---: |")
+    resolution_rows: list[dict[str, object]] = []
     for res in (0.8, 1.0, 1.15, 1.3, 1.5):
         yl = cluster_affinity_louvain(aff0, seed=42, resolution=res)
-        print(
-            f"| {res:.2f} | {adjusted_rand_score(g1.node_to_community, yl):.3f} | "
-            f"{normalized_mutual_info_score(g1.node_to_community, yl):.3f} | {len(np.unique(yl))} |"
+        is_oracle = not np.isclose(res, 1.0)
+        ari_l = float(adjusted_rand_score(g1.node_to_community, yl))
+        nmi_l = float(normalized_mutual_info_score(g1.node_to_community, yl))
+        n_l = int(len(np.unique(yl)))
+        resolution_rows.append(
+            {
+                "resolution": float(res),
+                "ari_louvain": ari_l,
+                "nmi_louvain": nmi_l,
+                "num_louv": n_l,
+                "oracle": bool(is_oracle),
+            }
         )
+        print(f"| {res:.2f} | {ari_l:.3f} | {nmi_l:.3f} | {n_l} | {is_oracle} |")
+
+    # Save structured JSON & CSV provenance
+    out_dir = args.output.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    csv_rows: list[dict[str, object]] = []
+    stages_json: dict[str, object] = {}
+    for stage_key, rec_by_model in (("stage1", stage1_rec), ("stage0", stage0_rec)):
+        stages_json[stage_key] = {}
+        for model_label, rec in rec_by_model.items():
+            model_list: list[dict[str, object]] = []
+            for idx, alpha in enumerate(alphas):
+                row_d = {
+                    "stage": stage_key,
+                    "model": model_label,
+                    "alpha": float(alpha),
+                    "p_lazy": float(alpha / (1.0 + alpha)),
+                    "ari_spectral": float(rec["ari_spectral"][idx]),
+                    "nmi_spectral": float(rec["nmi_spectral"][idx]),
+                    "ari_louvain": float(rec["ari_louvain"][idx]),
+                    "nmi_louvain": float(rec["nmi_louvain"][idx]),
+                    "num_louv": int(rec["num_louv"][idx]),
+                    "offdiag_contrast": float(rec["offdiag_contrast"][idx]),
+                    "self_loc": float(rec["self_loc"][idx]),
+                    "mean_diag": float(rec["mean_diag"][idx]),
+                    "mean_diag_raw": float(rec["mean_diag_raw"][idx]),
+                    "oracle": False,
+                }
+                model_list.append(row_d)
+                csv_rows.append(row_d)
+            stages_json[stage_key][model_label] = model_list  # type: ignore[index]
+
+    payload = {
+        "provenance": provenance_metadata(
+            "run_self_loop_sweep.py",
+            seeds={"cluster_seed": 42},
+            extra={
+                "alphas": list(alphas),
+                "top_k": args.top_k,
+                "gamma": args.gamma,
+                "cache_path": str(args.cache_path.relative_to(PROJECT_ROOT)),
+            },
+        ),
+        "stages": stages_json,
+        "stage1_louvain_resolution_diagnostic": resolution_rows,
+    }
+    json_path = out_dir / "self_loop_alpha_sweep.json"
+    csv_path = out_dir / "self_loop_alpha_sweep.csv"
+    with open(json_path, "w", encoding="utf-8") as fh:
+        json.dump(json_sanitize(payload), fh, indent=2)
+    pd.DataFrame(csv_rows).to_csv(csv_path, index=False)
 
     saved = plot_self_loop_alpha_sweep(alphas, stage1_rec, stage0_rec, args.output)
-    print(f"\nSaved figure: {saved.relative_to(PROJECT_ROOT)}")
+    print("\nSaved artifacts:")
+    for p in (json_path, csv_path, saved):
+        print(f"  - {p.relative_to(PROJECT_ROOT)}")
 
 
 if __name__ == "__main__":

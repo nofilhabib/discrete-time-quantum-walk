@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import time
-from typing import Sequence
+from typing import Literal, Sequence
+import warnings
 
 import networkx as nx
 import numpy as np
@@ -19,6 +20,7 @@ from dtqw.walk import (
     CoinInitScheme,
     NormalizationScheme,
     UnitarySpectrum,
+    circular_phase_distance,
     classical_rw_finite_average,
     classical_rw_stationary,
     finite_time_average,
@@ -59,6 +61,8 @@ class BlockContrastMetrics:
     threshold_accuracy: float
     threshold_precision: float
     threshold_recall: float
+    num_singleton_communities: int = 0
+    threshold_q_is_exact_flat_baseline: bool = True
 
 
 def eigenvalue_degeneracy_summary(
@@ -74,11 +78,12 @@ def eigenvalue_degeneracy_summary(
 
     for cluster in spec.clusters:
         rep = complex(np.mean(spec.eigenvalues[cluster]))
+        rep_phase = float(np.angle(rep))
         mult = int(len(cluster))
         cluster_info.append((rep, mult))
-        if abs(rep - 1.0) < max(deg_tol * 10.0, 1e-7):
+        if circular_phase_distance(rep_phase, 0.0) < deg_tol:
             mult_plus_one += mult
-        elif abs(rep + 1.0) < max(deg_tol * 10.0, 1e-7):
+        elif circular_phase_distance(rep_phase, np.pi) < deg_tol:
             mult_minus_one += mult
 
     multiplicities = [m for _, m in cluster_info]
@@ -98,23 +103,51 @@ def eigenvalue_degeneracy_summary(
     )
 
 
+def _is_unweighted_simple_graph(graph: CommunityGraph) -> bool:
+    """Return True iff ``graph`` has no self-loops and every edge has unit weight 1.0."""
+    if any(u == v for u, v in graph.edges):
+        return False
+    return all(np.isclose(float(graph.weights[u, v]), 1.0, atol=1e-12) for u, v in graph.edges)
+
+
 def block_contrast_metrics(
     P: np.ndarray,
     graph: CommunityGraph,
     threshold_q: float | None = None,
+    column_scale: Literal["degree", "strength", "none"] = "degree",
+    warn_weighted_threshold: bool = True,
 ) -> BlockContrastMetrics:
     """Evaluate community block contrast, self-localization, and Mukai threshold accuracy.
 
+    Off-diagonal contrast (``intra_offdiag_mean``, ``inter_mean``, ``offdiag_contrast_ratio``)
+    and threshold classification are always computed on the symmetrized, non-negative,
+    zero-diagonal affinity ``A = affinity_from_transition(P)`` so asymmetric transition
+    matrices are scored identically to downstream clustering.
+
     Args:
-        P: N x N transition matrix (rows = initial node i, cols = target node l).
+        P: N x N transition or affinity matrix (rows = initial node i, cols = target node l).
         graph: ``CommunityGraph`` providing ground-truth community labels and D = 2|E|.
-        threshold_q: Classification threshold for same-community pairs. Defaults to
-            Mukai & Hatano Eq. (20): ``q = 1 / D`` (the flat CRW baseline under
-            ``target_degree`` normalization).
+        threshold_q: Classification threshold for same-community pairs. When ``None``:
+            * On unweighted simple graphs under ``column_scale="degree"``, uses Mukai &
+              Hatano Eq. (20): ``q = 1 / D`` (exact flat CRW baseline).
+            * On weighted graphs under ``column_scale="strength"``, uses the exact flat
+              weighted CRW baseline ``q = 1 / sum(s_i)``.
+            * On weighted/self-loop graphs under ``column_scale != "strength"``, emits a
+              warning that Mukai's ``q = 1 / D`` applies only to unweighted simple graphs
+              and flags ``threshold_q_is_exact_flat_baseline=False``.
+        column_scale: Column normalization convention of ``P`` (``"degree"``, ``"strength"``,
+            or ``"none"``).
+        warn_weighted_threshold: If True (default), warns when ``threshold_q is None`` and
+            ``q = 1 / D`` is evaluated on a weighted or self-loop graph.
     """
+    P_arr = np.asarray(P, dtype=float)
     N = graph.num_nodes
-    if P.shape != (N, N):
-        raise ValueError(f"Expected P of shape {(N, N)}, got {P.shape}.")
+    if P_arr.shape != (N, N):
+        raise ValueError(f"Expected P of shape {(N, N)}, got {P_arr.shape}.")
+
+    # Symmetrized non-negative matrix (preserving diagonal for self-localization) and strict A_ii=0 affinity
+    P_sym = np.maximum(0.5 * (P_arr + P_arr.T), 0.0)
+    aff = affinity_from_transition(P_arr)
 
     comm = graph.node_to_community
     same_mask = comm[:, None] == comm[None, :]
@@ -122,31 +155,68 @@ def block_contrast_metrics(
     intra_offdiag_mask = same_mask & (~diag_mask)
     inter_mask = ~same_mask
 
-    intra_mean = float(np.mean(P[same_mask]))
-    intra_offdiag_mean = float(np.mean(P[intra_offdiag_mask]))
-    inter_mean = float(np.mean(P[inter_mask]))
-    diagonal_mean = float(np.mean(P[diag_mask]))
-
+    num_singletons = sum(1 for nodes in graph.communities.values() if len(nodes) < 2)
     eps = 1e-15
-    contrast_ratio = intra_mean / max(inter_mean, eps)
-    offdiag_contrast_ratio = intra_offdiag_mean / max(inter_mean, eps)
-    contrast_diff = intra_mean - inter_mean
-    self_localization_ratio = diagonal_mean / max(intra_offdiag_mean, eps)
 
-    q = (1.0 / float(graph.num_directed_edges)) if threshold_q is None else float(threshold_q)
+    intra_mean = float(np.mean(P_sym[same_mask]))
+    diagonal_mean = float(np.mean(P_sym[diag_mask]))
+    inter_mean = float(np.mean(aff[inter_mask])) if np.any(inter_mask) else float("nan")
+
+    if np.any(intra_offdiag_mask):
+        intra_offdiag_mean = float(np.mean(aff[intra_offdiag_mask]))
+        offdiag_contrast_ratio = (
+            intra_offdiag_mean / max(inter_mean, eps) if np.isfinite(inter_mean) else float("nan")
+        )
+        self_localization_ratio = diagonal_mean / max(intra_offdiag_mean, eps)
+    else:
+        warnings.warn(
+            "All communities are singletons (no intra-community off-diagonal pairs); "
+            "intra_offdiag_mean, offdiag_contrast_ratio, and self_localization_ratio are NaN.",
+            UserWarning,
+            stacklevel=2,
+        )
+        intra_offdiag_mean = float("nan")
+        offdiag_contrast_ratio = float("nan")
+        self_localization_ratio = float("nan")
+
+    contrast_ratio = intra_mean / max(inter_mean, eps) if np.isfinite(inter_mean) else float("nan")
+    contrast_diff = (intra_mean - inter_mean) if np.isfinite(inter_mean) else float("nan")
+
+    is_unw_simple = _is_unweighted_simple_graph(graph)
+    if threshold_q is not None:
+        q = float(threshold_q)
+        q_exact = True
+    elif is_unw_simple:
+        q = 1.0 / float(graph.num_directed_edges)
+        q_exact = column_scale == "degree"
+    elif column_scale == "strength":
+        total_strength = float(np.sum(graph.strengths))
+        q = 1.0 / max(total_strength, eps)
+        q_exact = True
+    else:
+        q = 1.0 / float(graph.num_directed_edges)
+        q_exact = False
+        if warn_weighted_threshold:
+            warnings.warn(
+                "Mukai's flat threshold q = 1/D applies strictly to unweighted simple graphs "
+                "under degree normalization; on weighted or self-loop graphs, the flat stationary "
+                "CRW baseline requires column_scale='strength' with q = 1 / sum(s_i).",
+                UserWarning,
+                stacklevel=2,
+            )
 
     # Modularity-like excess mass inside ground-truth community blocks relative to uniform baseline.
-    mean_all = float(np.mean(P))
-    total_mass = float(np.sum(P))
+    mean_all = float(np.mean(P_sym))
+    total_mass = float(np.sum(P_sym))
     modularity_like = (
-        float(np.sum((P - mean_all)[same_mask])) / max(total_mass, eps)
+        float(np.sum((P_sym - mean_all)[same_mask])) / max(total_mass, eps)
         if total_mass > eps
         else 0.0
     )
 
-    # Threshold classification on off-diagonal pairs (i != l): predicts same community iff P[i, l] > q.
+    # Threshold classification on off-diagonal pairs (i != l): predicts same community iff aff[i, l] > q.
     offdiag_mask = ~diag_mask
-    pred_same = (P > q) & offdiag_mask
+    pred_same = (aff > q) & offdiag_mask
     true_same = intra_offdiag_mask
 
     tp = int(np.sum(pred_same & true_same))
@@ -173,6 +243,8 @@ def block_contrast_metrics(
         threshold_accuracy=accuracy,
         threshold_precision=precision,
         threshold_recall=recall,
+        num_singleton_communities=num_singletons,
+        threshold_q_is_exact_flat_baseline=q_exact,
     )
 
 
@@ -214,6 +286,7 @@ def convergence_curve_classical(
     T_values: Sequence[int],
     normalization: NormalizationScheme = "target_degree",
     use_edge_weights: bool = False,
+    include_t0: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute Frobenius and max-abs distance ``||P_bar^CRW(T) - P^CRW_inf||`` across ``T_values``."""
     frob = np.empty(len(T_values), dtype=float)
@@ -223,6 +296,7 @@ def convergence_curve_classical(
             graph=graph,
             T=int(T),
             normalization=normalization,
+            include_t0=include_t0,
             use_edge_weights=use_edge_weights,
         )
         diff = P_T - P_inf
@@ -307,7 +381,9 @@ def compare_walks(
         }
 
     P_crw_inf = classical_rw_stationary(graph, normalization=normalization)
-    P_crw_finite = classical_rw_finite_average(graph, T=crw_finite_T, normalization=normalization)
+    P_crw_finite = classical_rw_finite_average(
+        graph, T=crw_finite_T, normalization=normalization, include_t0=False
+    )
 
     results["Classical RW (inf)"] = {
         "P_inf": P_crw_inf,
@@ -338,6 +414,8 @@ class PortOrderingSweepResult:
     grover_max_diff_across_seeds: float
     grover_metrics: BlockContrastMetrics
     mean_relative_matrix_dispersion: float
+    grover_distinct_evals: int = 0
+    hilbert_dim: int = 0
 
 
 def run_port_ordering_sweep(
@@ -353,7 +431,7 @@ def run_port_ordering_sweep(
     """Evaluate sensitivity of ``P_bar(inf)`` to local port ordering across deterministic & random seeds.
 
     Also computes the ensemble-averaged matrix ``<P_bar_random(inf)>`` across all random
-    port permutations and verifies Grover coin permutation invariance on the same seeds.
+    port permutations and verifies Grover coin permutation invariance across ALL random seeds.
     """
     det_P: dict[str, np.ndarray] = {}
     det_metrics: dict[str, BlockContrastMetrics] = {}
@@ -377,13 +455,21 @@ def run_port_ordering_sweep(
     rand_metrics: list[BlockContrastMetrics] = []
     rand_distinct = np.empty(num_random_seeds, dtype=int)
 
-    # Grover invariance check across the exact same random port permutations
+    # Grover invariance check across ALL random port permutations
     U_g_ref, _, _, sp_g_ref = build_evolution_operator(
         with_port_ordering(graph, port_ordering="ascending"), coin="grover"
     )
+    spec_g_ref = spectral_decomposition_unitary(U_g_ref, deg_tol=deg_tol)
     P_g_ref = infinite_time_average(
-        U_g_ref, sp_g_ref, init=init, normalization=normalization, deg_tol=deg_tol, graph=graph
+        U_g_ref,
+        sp_g_ref,
+        init=init,
+        normalization=normalization,
+        deg_tol=deg_tol,
+        spectrum=spec_g_ref,
+        graph=graph,
     )
+    grover_deg = eigenvalue_degeneracy_summary(U_g_ref, deg_tol=deg_tol, spectrum=spec_g_ref)
     grover_metrics = block_contrast_metrics(P_g_ref, graph)
     grover_max_diff = 0.0
 
@@ -400,13 +486,12 @@ def run_port_ordering_sweep(
         rand_metrics.append(block_contrast_metrics(P_inf, g_rnd))
         rand_distinct[idx] = eigenvalue_degeneracy_summary(U, deg_tol=deg_tol, spectrum=spec).num_distinct
 
-        # Check Grover invariance on first 10 seeds (plus full check if small)
-        if idx < min(num_random_seeds, 10):
-            U_g, _, _, sp_g = build_evolution_operator(g_rnd, coin="grover")
-            P_g = infinite_time_average(
-                U_g, sp_g, init=init, normalization=normalization, deg_tol=deg_tol, graph=g_rnd
-            )
-            grover_max_diff = max(grover_max_diff, float(np.max(np.abs(P_g - P_g_ref))))
+        # Verify Grover permutation invariance on EVERY random port seed
+        U_g, _, _, sp_g = build_evolution_operator(g_rnd, coin="grover")
+        P_g = infinite_time_average(
+            U_g, sp_g, init=init, normalization=normalization, deg_tol=deg_tol, graph=g_rnd
+        )
+        grover_max_diff = max(grover_max_diff, float(np.max(np.abs(P_g - P_g_ref))))
 
     ens_mean = np.mean(rand_stack, axis=0)
     ens_std = np.std(rand_stack, axis=0)
@@ -433,6 +518,8 @@ def run_port_ordering_sweep(
         grover_max_diff_across_seeds=grover_max_diff,
         grover_metrics=grover_metrics,
         mean_relative_matrix_dispersion=float(np.mean(rel_dispersions)),
+        grover_distinct_evals=grover_deg.num_distinct,
+        hilbert_dim=grover_deg.dim,
     )
 
 
@@ -458,6 +545,25 @@ class KernelBenchmarkRow:
     runtime_sec: float
     matrix: np.ndarray
     extra: dict[str, float]
+    oracle: bool = False
+    normalization: str = "target_degree"
+    column_scale: str = "degree"
+
+
+def resolve_cluster_seeds(
+    seed: int = 42,
+    n_seeds: int = 1,
+    cluster_seeds: Sequence[int] | None = None,
+) -> tuple[int, ...]:
+    """Resolve one or more clustering RNG seeds for multi-seed Spectral / Louvain evaluation."""
+    if cluster_seeds is not None:
+        seeds = tuple(int(s) for s in cluster_seeds)
+        if not seeds:
+            raise ValueError("cluster_seeds must be non-empty.")
+        return seeds
+    if n_seeds <= 0:
+        raise ValueError(f"n_seeds must be >= 1, got {n_seeds}.")
+    return tuple(int(seed) + i for i in range(int(n_seeds)))
 
 
 def affinity_from_transition(P: np.ndarray) -> np.ndarray:
@@ -512,6 +618,169 @@ def cluster_affinity_louvain(
     return labels
 
 
+def score_community_kernel(
+    matrix: np.ndarray,
+    graph: CommunityGraph,
+    *,
+    seed: int = 42,
+    n_cluster_seeds: int = 1,
+    cluster_seeds: Sequence[int] | None = None,
+    include_louvain: bool = True,
+    louvain_resolution: float = 1.0,
+    normalization: str = "target_degree",
+    column_scale: Literal["degree", "strength", "none"] = "degree",
+    oracle: bool = False,
+    return_partitions: bool = False,
+) -> dict[str, object]:
+    """Canonical community-detection scoring & contrast pipeline for any N x N kernel.
+
+    Consolidates all per-script scoring helpers into one consistent pipeline:
+      * Always forms ``aff = affinity_from_transition(matrix)`` (symmetric, non-negative,
+        strictly ``A_ii == 0``) and computes ALL off-diagonal contrast metrics
+        (``offdiag_contrast``, ``per_community_contrast``, ``smallest_contrast``,
+        ``weakest_contrast``) on ``aff``.
+      * Computes ``weakest_contrast`` as the actual minimum contrast across all non-singleton
+        communities (fixing the equal-sized-sector tie bug). For ``smallest_contrast``, when
+        multiple communities tie for minimum size, selects the minimum contrast among them.
+      * Supports multi-seed Spectral & Louvain evaluation (reporting mean and std across
+        ``cluster_seeds``).
+      * Explicitly records ``normalization``, ``column_scale``, and ``oracle`` provenance.
+    """
+    y_true = graph.node_to_community
+    num_clusters = len(graph.communities)
+    seeds = resolve_cluster_seeds(seed=seed, n_seeds=n_cluster_seeds, cluster_seeds=cluster_seeds)
+
+    aff = affinity_from_transition(matrix)
+    assert np.all(np.diag(aff) == 0.0)
+
+    ari_s_list: list[float] = []
+    nmi_s_list: list[float] = []
+    worst_f1_list: list[float] = []
+    macro_f1_list: list[float] = []
+    per_f1_lists: dict[int, list[float]] = {int(c): [] for c in sorted(graph.communities.keys())}
+
+    ari_l_list: list[float] = []
+    nmi_l_list: list[float] = []
+    num_l_list: list[float] = []
+    louv_worst_list: list[float] = []
+    louv_macro_list: list[float] = []
+
+    first_y_spec: np.ndarray | None = None
+    first_y_louv: np.ndarray | None = None
+    first_matched: dict[int, int | None] | None = None
+
+    for s in seeds:
+        y_spec = cluster_affinity_spectral(aff, num_clusters=num_clusters, seed=s)
+        f1_spec = per_community_f1_hungarian(y_true, y_spec)
+        ari_s_list.append(float(adjusted_rand_score(y_true, y_spec)))
+        nmi_s_list.append(float(normalized_mutual_info_score(y_true, y_spec)))
+        worst_f1_list.append(float(f1_spec.worst_f1))
+        macro_f1_list.append(float(f1_spec.macro_f1))
+        for cid, val in f1_spec.per_community_f1.items():
+            per_f1_lists[int(cid)].append(float(val))
+        if first_y_spec is None:
+            first_y_spec = y_spec
+            first_matched = f1_spec.matched_pred_cluster
+
+        if include_louvain:
+            y_louv = cluster_affinity_louvain(aff, seed=s, resolution=louvain_resolution)
+            f1_louv = per_community_f1_hungarian(y_true, y_louv)
+            ari_l_list.append(float(adjusted_rand_score(y_true, y_louv)))
+            nmi_l_list.append(float(normalized_mutual_info_score(y_true, y_louv)))
+            num_l_list.append(float(len(np.unique(y_louv))))
+            louv_worst_list.append(float(f1_louv.worst_f1))
+            louv_macro_list.append(float(f1_louv.macro_f1))
+            if first_y_louv is None:
+                first_y_louv = y_louv
+
+    # Off-diagonal contrast on strict zero-diagonal symmetrized affinity; self_loc from matrix vs aff
+    cm_full = block_contrast_metrics(
+        matrix, graph, column_scale=column_scale, warn_weighted_threshold=False
+    )
+    per_c = per_community_block_contrast(aff, graph)
+    valid_contr = {int(c): float(v) for c, v in per_c.items() if np.isfinite(v)}
+
+    if valid_contr:
+        weakest_contrast_cid = min(valid_contr.keys(), key=lambda c: valid_contr[c])
+        weakest_contrast = valid_contr[weakest_contrast_cid]
+    else:
+        weakest_contrast_cid = -1
+        weakest_contrast = float("nan")
+
+    min_size = min(len(nodes) for nodes in graph.communities.values())
+    smallest_candidates = sorted(
+        int(c) for c, nodes in graph.communities.items() if len(nodes) == min_size
+    )
+    smallest_unique = len(smallest_candidates) == 1
+    if smallest_unique:
+        smallest_cid = smallest_candidates[0]
+        smallest_contrast = float(per_c[smallest_cid])
+        smallest_f1 = float(np.mean(per_f1_lists[smallest_cid]))
+    else:
+        # Equal-sized communities (e.g., 6 x 10 GICS sectors): pick actual weakest among tied smallest
+        valid_small = [c for c in smallest_candidates if c in valid_contr]
+        smallest_cid = (
+            min(valid_small, key=lambda c: valid_contr[c]) if valid_small else smallest_candidates[0]
+        )
+        smallest_contrast = float(per_c[smallest_cid])
+        smallest_f1 = float(min(np.mean(per_f1_lists[c]) for c in smallest_candidates))
+
+    per_f1_mean = {int(c): float(np.mean(vals)) for c, vals in per_f1_lists.items()}
+
+    result: dict[str, object] = {
+        "ari": float(np.mean(ari_s_list)),
+        "ari_spectral": float(np.mean(ari_s_list)),
+        "ari_spectral_std": float(np.std(ari_s_list)),
+        "nmi": float(np.mean(nmi_s_list)),
+        "nmi_spectral": float(np.mean(nmi_s_list)),
+        "nmi_spectral_std": float(np.std(nmi_s_list)),
+        "worst_f1": float(np.mean(worst_f1_list)),
+        "worst_f1_std": float(np.std(worst_f1_list)),
+        "macro_f1": float(np.mean(macro_f1_list)),
+        "macro_f1_std": float(np.std(macro_f1_list)),
+        "per_community_f1": per_f1_mean,
+        "offdiag_contrast": float(cm_full.offdiag_contrast_ratio),
+        "self_loc": float(cm_full.self_localization_ratio),
+        "per_community_contrast": per_c,
+        "smallest_community_id": int(smallest_cid),
+        "smallest_community_is_unique": bool(smallest_unique),
+        "smallest_f1": float(smallest_f1),
+        "smallest_contrast": float(smallest_contrast),
+        "weakest_contrast_community_id": int(weakest_contrast_cid),
+        "weakest_contrast": float(weakest_contrast),
+        "num_singleton_communities": int(cm_full.num_singleton_communities),
+        "normalization": normalization,
+        "column_scale": column_scale,
+        "oracle": bool(oracle),
+        "cluster_seeds": seeds,
+        "n_cluster_seeds": len(seeds),
+        "louvain_resolution": float(louvain_resolution),
+    }
+
+    for cid, score in per_f1_mean.items():
+        result[f"f1_c{cid}"] = score
+
+    if include_louvain:
+        result.update(
+            {
+                "ari_louvain": float(np.mean(ari_l_list)),
+                "ari_louvain_std": float(np.std(ari_l_list)),
+                "nmi_louvain": float(np.mean(nmi_l_list)),
+                "nmi_louvain_std": float(np.std(nmi_l_list)),
+                "num_louv": float(np.mean(num_l_list)),
+                "louv_worst_f1": float(np.mean(louv_worst_list)),
+                "louv_macro_f1": float(np.mean(louv_macro_list)),
+            }
+        )
+
+    if return_partitions:
+        result["y_spectral"] = first_y_spec
+        result["y_louvain"] = first_y_louv
+        result["matched_pred_cluster"] = first_matched
+
+    return result
+
+
 def evaluate_community_kernel(
     name: str,
     matrix: np.ndarray,
@@ -520,37 +789,53 @@ def evaluate_community_kernel(
     distinct_eigenvalues: int | None = None,
     hilbert_dim: int | None = None,
     seed: int = 42,
+    n_cluster_seeds: int = 1,
+    cluster_seeds: Sequence[int] | None = None,
+    louvain_resolution: float = 1.0,
+    normalization: str = "target_degree",
+    column_scale: Literal["degree", "strength", "none"] = "degree",
+    oracle: bool = False,
     extra: dict[str, float] | None = None,
 ) -> KernelBenchmarkRow:
     """Evaluate a transition or affinity matrix with Spectral Clustering, Louvain, and contrast metrics."""
-    y_true = graph.node_to_community
-    num_clusters = len(graph.communities)
+    scored = score_community_kernel(
+        matrix=matrix,
+        graph=graph,
+        seed=seed,
+        n_cluster_seeds=n_cluster_seeds,
+        cluster_seeds=cluster_seeds,
+        include_louvain=True,
+        louvain_resolution=louvain_resolution,
+        normalization=normalization,
+        column_scale=column_scale,
+        oracle=oracle,
+    )
+    extra_dict: dict[str, float] = {} if extra is None else dict(extra)
+    extra_dict["worst_f1"] = float(scored["worst_f1"])  # type: ignore[arg-type]
+    extra_dict["macro_f1"] = float(scored["macro_f1"])  # type: ignore[arg-type]
+    extra_dict["weakest_contrast"] = float(scored["weakest_contrast"])  # type: ignore[arg-type]
+    extra_dict["n_cluster_seeds"] = float(scored["n_cluster_seeds"])  # type: ignore[arg-type]
+    if int(scored["n_cluster_seeds"]) > 1:  # type: ignore[arg-type]
+        extra_dict["ari_spectral_std"] = float(scored["ari_spectral_std"])  # type: ignore[arg-type]
+        extra_dict["ari_louvain_std"] = float(scored["ari_louvain_std"])  # type: ignore[arg-type]
 
-    aff = affinity_from_transition(matrix)
-    y_spec = cluster_affinity_spectral(aff, num_clusters=num_clusters, seed=seed)
-    y_louv = cluster_affinity_louvain(aff, seed=seed)
-
-    ari_spec = float(adjusted_rand_score(y_true, y_spec))
-    nmi_spec = float(normalized_mutual_info_score(y_true, y_spec))
-    ari_louv = float(adjusted_rand_score(y_true, y_louv))
-    nmi_louv = float(normalized_mutual_info_score(y_true, y_louv))
-    n_louv = int(len(np.unique(y_louv)))
-
-    cm = block_contrast_metrics(matrix, graph)
     return KernelBenchmarkRow(
         name=name,
-        ari_spectral=ari_spec,
-        nmi_spectral=nmi_spec,
-        ari_louvain=ari_louv,
-        nmi_louvain=nmi_louv,
-        louvain_num_clusters=n_louv,
-        offdiag_contrast_ratio=cm.offdiag_contrast_ratio,
-        self_localization_ratio=cm.self_localization_ratio,
+        ari_spectral=float(scored["ari_spectral"]),  # type: ignore[arg-type]
+        nmi_spectral=float(scored["nmi_spectral"]),  # type: ignore[arg-type]
+        ari_louvain=float(scored["ari_louvain"]),  # type: ignore[arg-type]
+        nmi_louvain=float(scored["nmi_louvain"]),  # type: ignore[arg-type]
+        louvain_num_clusters=int(round(float(scored["num_louv"]))),  # type: ignore[arg-type]
+        offdiag_contrast_ratio=float(scored["offdiag_contrast"]),  # type: ignore[arg-type]
+        self_localization_ratio=float(scored["self_loc"]),  # type: ignore[arg-type]
         distinct_eigenvalues=distinct_eigenvalues,
         hilbert_dim=hilbert_dim,
         runtime_sec=runtime_sec,
         matrix=matrix,
-        extra={} if extra is None else dict(extra),
+        extra=extra_dict,
+        oracle=oracle,
+        normalization=normalization,
+        column_scale=column_scale,
     )
 
 
@@ -570,8 +855,14 @@ def benchmark_weighted_network(
     normalization: NormalizationScheme = "target_degree",
     deg_tol: float = DEFAULT_DEG_TOL,
     cluster_seed: int = 42,
+    n_cluster_seeds: int = 1,
+    cluster_seeds: Sequence[int] | None = None,
 ) -> dict[str, object]:
     """Run all DTQW variants, Classical RW baselines, and direct W clustering on ``graph``.
+
+    Standardizes CRW Cesaro averaging on ``include_t0=False`` (``t = 1..T``), explicitly
+    records column scaling (``"degree"`` for quantum vs. ``"strength"`` for weighted CRW),
+    and tags label-selected rows (``best theta``, ``best T``) with ``oracle=True``.
 
     Returns a dictionary containing:
       * ``rows``: ordered list of ``KernelBenchmarkRow`` for summary tables/plots.
@@ -580,6 +871,8 @@ def benchmark_weighted_network(
       * ``by_name``: lookup dict from row name to ``KernelBenchmarkRow``.
     """
     rows: list[KernelBenchmarkRow] = []
+    q_col_scale: Literal["degree", "strength", "none"] = "none" if normalization == "none" else "degree"
+    crw_col_scale: Literal["degree", "strength", "none"] = "none" if normalization == "none" else "strength"
 
     # 1. Fourier DTQW (weight_desc)
     t0 = time.perf_counter()
@@ -600,6 +893,11 @@ def benchmark_weighted_network(
             distinct_eigenvalues=deg_f.num_distinct,
             hilbert_dim=deg_f.dim,
             seed=cluster_seed,
+            n_cluster_seeds=n_cluster_seeds,
+            cluster_seeds=cluster_seeds,
+            normalization=normalization,
+            column_scale=q_col_scale,
+            oracle=False,
         )
     )
 
@@ -628,6 +926,11 @@ def benchmark_weighted_network(
                 distinct_eigenvalues=int(round(float(np.mean(distinct_list)))),
                 hilbert_dim=dim_f,
                 seed=cluster_seed,
+                n_cluster_seeds=n_cluster_seeds,
+                cluster_seeds=cluster_seeds,
+                normalization=normalization,
+                column_scale=q_col_scale,
+                oracle=False,
             )
         )
 
@@ -653,6 +956,11 @@ def benchmark_weighted_network(
             distinct_eigenvalues=deg_p.num_distinct,
             hilbert_dim=deg_p.dim,
             seed=cluster_seed,
+            n_cluster_seeds=n_cluster_seeds,
+            cluster_seeds=cluster_seeds,
+            normalization=normalization,
+            column_scale=q_col_scale,
+            oracle=False,
             extra={"theta": float(theta)},
         )
         phase_sweep.append((float(theta), row_p))
@@ -670,7 +978,10 @@ def benchmark_weighted_network(
                 hilbert_dim=row_p.hilbert_dim,
                 runtime_sec=row_p.runtime_sec,
                 matrix=row_p.matrix,
-                extra={"theta": float(np.pi)},
+                extra={**row_p.extra, "theta": float(np.pi)},
+                oracle=False,
+                normalization=normalization,
+                column_scale=q_col_scale,
             )
 
     if grover_row is None:
@@ -690,12 +1001,17 @@ def benchmark_weighted_network(
             distinct_eigenvalues=deg_g.num_distinct,
             hilbert_dim=deg_g.dim,
             seed=cluster_seed,
+            n_cluster_seeds=n_cluster_seeds,
+            cluster_seeds=cluster_seeds,
+            normalization=normalization,
+            column_scale=q_col_scale,
+            oracle=False,
             extra={"theta": float(np.pi)},
         )
 
     rows.append(grover_row)
 
-    # Best Phase-Grover across sweep (rank by spectral ARI, tie-break by NMI then off-diag contrast)
+    # Best Phase-Grover across sweep (label-selected -> oracle=True)
     best_theta, best_pg = max(
         phase_sweep,
         key=lambda item: (item[1].ari_spectral, item[1].nmi_spectral, item[1].offdiag_contrast_ratio),
@@ -714,18 +1030,25 @@ def benchmark_weighted_network(
             hilbert_dim=best_pg.hilbert_dim,
             runtime_sec=best_pg.runtime_sec,
             matrix=best_pg.matrix,
-            extra={"theta": float(best_theta)},
+            extra={**best_pg.extra, "theta": float(best_theta)},
+            oracle=True,
+            normalization=normalization,
+            column_scale=q_col_scale,
         )
     )
 
-    # 5. Classical RW (weighted) at fixed T and tuned best-T
+    # 5. Classical RW (weighted, standardized include_t0=False) at fixed T and oracle best-T
     crw_sweep: list[tuple[int, KernelBenchmarkRow]] = []
     crw_fixed_row: KernelBenchmarkRow | None = None
     all_Ts = sorted(set(list(crw_T_grid) + [crw_fixed_T]))
     for T in all_Ts:
         t0 = time.perf_counter()
         P_crw = classical_rw_finite_average(
-            graph=graph, T=int(T), normalization=normalization, use_edge_weights=True
+            graph=graph,
+            T=int(T),
+            normalization=normalization,
+            include_t0=False,
+            use_edge_weights=True,
         )
         dt = time.perf_counter() - t0
         row_c = evaluate_community_kernel(
@@ -736,6 +1059,11 @@ def benchmark_weighted_network(
             distinct_eigenvalues=None,
             hilbert_dim=None,
             seed=cluster_seed,
+            n_cluster_seeds=n_cluster_seeds,
+            cluster_seeds=cluster_seeds,
+            normalization=normalization,
+            column_scale=crw_col_scale,
+            oracle=False,
             extra={"T": float(T)},
         )
         if T in crw_T_grid:
@@ -764,7 +1092,10 @@ def benchmark_weighted_network(
             hilbert_dim=None,
             runtime_sec=best_crw.runtime_sec,
             matrix=best_crw.matrix,
-            extra={"T": float(best_T)},
+            extra={**best_crw.extra, "T": float(best_T)},
+            oracle=True,
+            normalization=normalization,
+            column_scale=crw_col_scale,
         )
     )
 
@@ -782,6 +1113,11 @@ def benchmark_weighted_network(
             distinct_eigenvalues=None,
             hilbert_dim=None,
             seed=cluster_seed,
+            n_cluster_seeds=n_cluster_seeds,
+            cluster_seeds=cluster_seeds,
+            normalization="none",
+            column_scale="none",
+            oracle=False,
         )
     )
 
@@ -816,7 +1152,14 @@ def per_community_f1_hungarian(
     """Compute per-community F1 via optimal Hungarian assignment between true and predicted labels.
 
     Handles both ``K_pred == C`` (Spectral Clustering) and ``K_pred != C`` (Louvain).
-    Any ground-truth community that cannot be matched (when ``K_pred < C``) receives F1 = 0.0.
+    Zero-overlap & unmatched behavior:
+      * The cost matrix maximizes total one-to-one F1 across pairs ``(c, k)`` where
+        ``F1(c, k) = 2 * TP / (|C_c| + |K_k|)``.
+      * When ``K_pred < C``, unmatched ground-truth communities receive ``F1 = 0.0`` and
+        ``matched_pred_cluster[c] = None``.
+      * When ``K_pred >= C`` and a ground-truth community has zero overlap (``TP = 0``)
+        with its assigned predicted cluster, it receives ``F1 = 0.0`` (with its assigned
+        cluster ID recorded in ``matched_pred_cluster``).
     """
     yt = np.asarray(y_true, dtype=int)
     yp = np.asarray(y_pred, dtype=int)
@@ -862,22 +1205,45 @@ def per_community_block_contrast(
 ) -> dict[int, float]:
     """Compute off-diagonal intra-vs-inter block contrast separately for each community.
 
-    For community ``c``:
-        ``contrast[c] = mean(P[i, l] for i, l in C_c, i != l) / mean(P[i, l] for i in C_c, l not in C_c)``.
+    Always evaluates on the symmetrized, non-negative, zero-diagonal affinity matrix
+    ``A = affinity_from_transition(P)`` so asymmetric transition matrices are scored
+    identically to downstream Spectral/Louvain clustering.
+
+    For non-singleton community ``c`` (``|C_c| >= 2``):
+        ``contrast[c] = mean(A[i, l] for i, l in C_c, i != l) / mean(A[i, l] for i in C_c, l not in C_c)``.
+
+    For singleton communities (``|C_c| < 2``), emits a ``UserWarning`` and returns ``NaN``
+    rather than silently returning ``0.0``.
     """
-    mat = np.asarray(P, dtype=float)
+    aff = affinity_from_transition(P)
     N = graph.num_nodes
-    if mat.shape != (N, N):
-        raise ValueError(f"Expected P of shape {(N, N)}, got {mat.shape}.")
+    if aff.shape != (N, N):
+        raise ValueError(f"Expected P of shape {(N, N)}, got {aff.shape}.")
 
     comm = graph.node_to_community
     diag = np.eye(N, dtype=bool)
     out: dict[int, float] = {}
+    singleton_ids: list[int] = []
     for cid in sorted(graph.communities.keys()):
         in_c = comm == cid
         intra_off = np.outer(in_c, in_c) & (~diag)
         inter = np.outer(in_c, ~in_c)
-        intra_mean = float(np.mean(mat[intra_off])) if np.any(intra_off) else 0.0
-        inter_mean = float(np.mean(mat[inter])) if np.any(inter) else 0.0
+        if not np.any(intra_off):
+            singleton_ids.append(int(cid))
+            out[int(cid)] = float("nan")
+            continue
+        if not np.any(inter):
+            out[int(cid)] = float("nan")
+            continue
+        intra_mean = float(np.mean(aff[intra_off]))
+        inter_mean = float(np.mean(aff[inter]))
         out[int(cid)] = intra_mean / max(inter_mean, 1e-15)
+
+    if singleton_ids:
+        warnings.warn(
+            f"Singleton community ID(s) {singleton_ids} have no intra-community off-diagonal "
+            "pairs; per_community_block_contrast returns NaN for these communities.",
+            UserWarning,
+            stacklevel=2,
+        )
     return out

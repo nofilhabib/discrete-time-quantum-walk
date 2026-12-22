@@ -9,17 +9,23 @@ rewired null model.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
-# Ensure src/ is importable even without editable pip install
+# Ensure src/ and scripts/ are importable even without editable pip install
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+SCRIPTS_DIR = Path(__file__).resolve().parent
+for _p in (SRC_DIR, SCRIPTS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+from _experiment_utils import json_sanitize, provenance_metadata
 from dtqw.graph import build_mukai_three_community_graph
 from dtqw.metrics import (
     BlockContrastMetrics,
@@ -266,8 +272,59 @@ def main() -> None:
         ),
     ]
 
-    print("Saved figures:")
-    for p in saved_paths:
+    # Save structured JSON & CSV provenance logs
+    model_metrics_json: dict[str, object] = {}
+    csv_rows: list[dict[str, object]] = []
+    for name, entry in results.items():
+        m = entry["metrics"]
+        m_dict = asdict(m)
+        model_metrics_json[name] = m_dict
+        csv_rows.append({"model": name, **m_dict})
+
+    degeneracy_json: dict[str, object] = {}
+    for label in ("Fourier DTQW", "Grover DTQW"):
+        degeneracy_json[label] = asdict(results[label]["degeneracy"])  # type: ignore[arg-type]
+
+    summary_payload = {
+        "provenance": provenance_metadata(
+            "run_repro.py",
+            seeds={"port_ordering_seed": args.seed, "rewire_base_seed": 42},
+            extra={
+                "port_ordering": args.port_ordering,
+                "coin_init": args.coin_init,
+                "normalization": args.normalization,
+                "crw_finite_T": args.crw_finite_T,
+                "crw_include_t0": False,
+                "rewire_trials": args.rewire_trials,
+                "deg_tol": args.deg_tol,
+            },
+        ),
+        "graph": {
+            "num_nodes": graph.num_nodes,
+            "num_edges": graph.num_edges,
+            "num_directed_edges": graph.num_directed_edges,
+            "is_connected": graph.is_connected(),
+            "q_threshold": 1.0 / graph.num_directed_edges,
+        },
+        "models": model_metrics_json,
+        "degeneracy": degeneracy_json,
+        "grover_proj_vs_naive_frob_diff": grover_proj_diff,
+        "null_model_rewiring": null_stats,
+        "convergence": {
+            "T_values": list(T_values),
+            "Fourier DTQW": [float(x) for x in frob_fourier],
+            "Grover DTQW": [float(x) for x in frob_grover],
+            "Classical RW": [float(x) for x in frob_crw],
+        },
+    }
+    json_path = out_dir / "repro_mukai21_summary.json"
+    csv_path = out_dir / "repro_mukai21_summary.csv"
+    with open(json_path, "w", encoding="utf-8") as fh:
+        json.dump(json_sanitize(summary_payload), fh, indent=2)
+    pd.DataFrame(csv_rows).to_csv(csv_path, index=False)
+
+    print("Saved artifacts:")
+    for p in (json_path, csv_path, *saved_paths):
         print(f"  - {p.relative_to(PROJECT_ROOT)}")
 
 

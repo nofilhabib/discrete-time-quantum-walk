@@ -1,0 +1,421 @@
+{
+  "provenance": {
+    "script": "run_snr_sweep.py",
+    "generated_utc": "2026-12-22T20:59:00.943337+00:00",
+    "python_version": "3.13.5",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "package_versions": {
+      "numpy": "2.1.3",
+      "scipy": "1.15.3",
+      "networkx": "3.4.2",
+      "sklearn": "1.6.1",
+      "pandas": "2.2.3",
+      "matplotlib": "3.10.0"
+    },
+    "seeds": {
+      "seed_formula": "100 * r_idx + s_idx",
+      "num_seeds_per_ratio": 5,
+      "cluster_seed": 42
+    },
+    "config": {
+      "num_assets": 48,
+      "num_sectors": 4,
+      "beta_m": 0.6,
+      "beta_s": 0.5,
+      "sigma_eps": 1.0,
+      "top_k": 6,
+      "gamma": 2.0,
+      "phase_theta": 1.5707963267948966,
+      "crw_T": 15,
+      "crw_include_t0": 0,
+      "obs_ratios": [
+        1.5,
+        2.5,
+        4.0,
+        6.0,
+        10.0,
+        20.0
+      ]
+    }
+  },
+  "obs_ratios": [
+    1.5,
+    2.5,
+    4.0,
+    6.0,
+    10.0,
+    20.0
+  ],
+  "models": {
+    "Fourier DTQW (weight_desc)": [
+      {
+        "model": "Fourier DTQW (weight_desc)",
+        "obs_ratio": 1.5,
+        "ari_mean": 0.7180862023430581,
+        "ari_std": 0.1931826049366315,
+        "ari_ci95_low": 0.5522159734852002,
+        "ari_ci95_high": 0.883956431200916,
+        "contrast_mean": 1.7353948274443312,
+        "contrast_std": 0.32483638553315425,
+        "contrast_ci95_low": 1.45034367475465,
+        "contrast_ci95_high": 2.014860902220142
+      },
+      {
+        "model": "Fourier DTQW (weight_desc)",
+        "obs_ratio": 2.5,
+        "ari_mean": 0.9773113653059082,
+        "ari_std": 0.04537726938818345,
+        "ari_ci95_low": 0.9319340959177248,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 5.004856822938587,
+        "contrast_std": 0.6830944708908941,
+        "contrast_ci95_low": 4.3517017720790125,
+        "contrast_ci95_high": 5.538855906278595
+      },
+      {
+        "model": "Fourier DTQW (weight_desc)",
+        "obs_ratio": 4.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 5.049946480865333,
+        "contrast_std": 0.22207545740102808,
+        "contrast_ci95_low": 4.847270113381603,
+        "contrast_ci95_high": 5.242610523951571
+      },
+      {
+        "model": "Fourier DTQW (weight_desc)",
+        "obs_ratio": 6.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 5.156641077879867,
+        "contrast_std": 0.48009662395322117,
+        "contrast_ci95_low": 4.767654467416287,
+        "contrast_ci95_high": 5.592008877498623
+      },
+      {
+        "model": "Fourier DTQW (weight_desc)",
+        "obs_ratio": 10.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 5.107692647221642,
+        "contrast_std": 0.18308523747278374,
+        "contrast_ci95_low": 4.9363857623415734,
+        "contrast_ci95_high": 5.263230682133049
+      },
+      {
+        "model": "Fourier DTQW (weight_desc)",
+        "obs_ratio": 20.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 5.040583022608393,
+        "contrast_std": 0.22720803307969217,
+        "contrast_ci95_low": 4.857080849029567,
+        "contrast_ci95_high": 5.262691949947605
+      }
+    ],
+    "Weighted Grover (theta=pi)": [
+      {
+        "model": "Weighted Grover (theta=pi)",
+        "obs_ratio": 1.5,
+        "ari_mean": 0.7207035934880135,
+        "ari_std": 0.19192468344621016,
+        "ari_ci95_low": 0.55565740658551,
+        "ari_ci95_high": 0.885749780390517,
+        "contrast_mean": 8.169254823410427,
+        "contrast_std": 4.190785291338952,
+        "contrast_ci95_low": 4.969878176635344,
+        "contrast_ci95_high": 12.18127168293056
+      },
+      {
+        "model": "Weighted Grover (theta=pi)",
+        "obs_ratio": 2.5,
+        "ari_mean": 0.9773113653059082,
+        "ari_std": 0.04537726938818345,
+        "ari_ci95_low": 0.9319340959177248,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 31.958656127888144,
+        "contrast_std": 12.775498528810697,
+        "contrast_ci95_low": 21.741590508713514,
+        "contrast_ci95_high": 44.45807517212687
+      },
+      {
+        "model": "Weighted Grover (theta=pi)",
+        "obs_ratio": 4.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 59.484456352868236,
+        "contrast_std": 21.22673891339524,
+        "contrast_ci95_low": 46.04203872458893,
+        "contrast_ci95_high": 80.49924317326924
+      },
+      {
+        "model": "Weighted Grover (theta=pi)",
+        "obs_ratio": 6.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 79.30869793943418,
+        "contrast_std": 14.458394243244475,
+        "contrast_ci95_low": 67.15799857599455,
+        "contrast_ci95_high": 91.65930989075646
+      },
+      {
+        "model": "Weighted Grover (theta=pi)",
+        "obs_ratio": 10.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 91.86100664758511,
+        "contrast_std": 9.18703080375768,
+        "contrast_ci95_low": 84.46294478501521,
+        "contrast_ci95_high": 99.54994412461699
+      },
+      {
+        "model": "Weighted Grover (theta=pi)",
+        "obs_ratio": 20.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 147.13651651473478,
+        "contrast_std": 36.063165165914405,
+        "contrast_ci95_low": 111.84357695758176,
+        "contrast_ci95_high": 175.74750778678077
+      }
+    ],
+    "Phase-Grover (theta=0.50pi)": [
+      {
+        "model": "Phase-Grover (theta=0.50pi)",
+        "obs_ratio": 1.5,
+        "ari_mean": 0.7207035934880135,
+        "ari_std": 0.19192468344621016,
+        "ari_ci95_low": 0.55565740658551,
+        "ari_ci95_high": 0.885749780390517,
+        "contrast_mean": 8.184664741905213,
+        "contrast_std": 4.1990999831602664,
+        "contrast_ci95_low": 4.975961201939975,
+        "contrast_ci95_high": 12.200918033577592
+      },
+      {
+        "model": "Phase-Grover (theta=0.50pi)",
+        "obs_ratio": 2.5,
+        "ari_mean": 0.9773113653059082,
+        "ari_std": 0.04537726938818345,
+        "ari_ci95_low": 0.9319340959177248,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 32.269806652668215,
+        "contrast_std": 12.981091244921911,
+        "contrast_ci95_low": 21.893717278921805,
+        "contrast_ci95_high": 44.98417005088457
+      },
+      {
+        "model": "Phase-Grover (theta=0.50pi)",
+        "obs_ratio": 4.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 61.312475282013246,
+        "contrast_std": 23.249695536051462,
+        "contrast_ci95_low": 46.62221739033548,
+        "contrast_ci95_high": 84.43303697601306
+      },
+      {
+        "model": "Phase-Grover (theta=0.50pi)",
+        "obs_ratio": 6.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 81.25366420413488,
+        "contrast_std": 15.605371865227507,
+        "contrast_ci95_low": 68.14288184596894,
+        "contrast_ci95_high": 95.01185296252488
+      },
+      {
+        "model": "Phase-Grover (theta=0.50pi)",
+        "obs_ratio": 10.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 94.5637843587492,
+        "contrast_std": 10.15852118821947,
+        "contrast_ci95_low": 86.35296232742563,
+        "contrast_ci95_high": 103.01845052442488
+      },
+      {
+        "model": "Phase-Grover (theta=0.50pi)",
+        "obs_ratio": 20.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 152.39396688005485,
+        "contrast_std": 37.76338772041481,
+        "contrast_ci95_low": 115.47801275271271,
+        "contrast_ci95_high": 182.08654685282673
+      }
+    ],
+    "Classical RW (T=15)": [
+      {
+        "model": "Classical RW (T=15)",
+        "obs_ratio": 1.5,
+        "ari_mean": 0.6868762302596986,
+        "ari_std": 0.18690736917044712,
+        "ari_ci95_low": 0.5330724860595627,
+        "ari_ci95_high": 0.8577331048168503,
+        "contrast_mean": 7.575712781824356,
+        "contrast_std": 5.081270329272866,
+        "contrast_ci95_low": 3.637418851064774,
+        "contrast_ci95_high": 12.572708111176812
+      },
+      {
+        "model": "Classical RW (T=15)",
+        "obs_ratio": 2.5,
+        "ari_mean": 0.9773113653059082,
+        "ari_std": 0.04537726938818345,
+        "ari_ci95_low": 0.9319340959177248,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 74.16787400388817,
+        "contrast_std": 31.19783617225982,
+        "contrast_ci95_low": 45.90478263945042,
+        "contrast_ci95_high": 99.44145730442526
+      },
+      {
+        "model": "Classical RW (T=15)",
+        "obs_ratio": 4.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 205.68837309903364,
+        "contrast_std": 69.75462491049844,
+        "contrast_ci95_low": 147.45666136107909,
+        "contrast_ci95_high": 273.0894440961821
+      },
+      {
+        "model": "Classical RW (T=15)",
+        "obs_ratio": 6.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 313.3440799409177,
+        "contrast_std": 107.6546765826139,
+        "contrast_ci95_low": 219.57112407708664,
+        "contrast_ci95_high": 407.11703580474887
+      },
+      {
+        "model": "Classical RW (T=15)",
+        "obs_ratio": 10.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 1131.4628759790107,
+        "contrast_std": 680.5624703532312,
+        "contrast_ci95_low": 606.9886414618566,
+        "contrast_ci95_high": 1798.0506155900487
+      },
+      {
+        "model": "Classical RW (T=15)",
+        "obs_ratio": 20.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 48170.83511551996,
+        "contrast_std": 72389.07492910638,
+        "contrast_ci95_low": 4683.155730055088,
+        "contrast_ci95_high": 121255.61271033483
+      }
+    ],
+    "Direct Spectral on W": [
+      {
+        "model": "Direct Spectral on W",
+        "obs_ratio": 1.5,
+        "ari_mean": 0.7313273341767215,
+        "ari_std": 0.18407353637781335,
+        "ari_ci95_low": 0.5786982371525268,
+        "ari_ci95_high": 0.883956431200916,
+        "contrast_mean": 54.60675419867772,
+        "contrast_std": 49.296334345574344,
+        "contrast_ci95_low": 16.474759584710405,
+        "contrast_ci95_high": 103.04623833443836
+      },
+      {
+        "model": "Direct Spectral on W",
+        "obs_ratio": 2.5,
+        "ari_mean": 0.9773113653059082,
+        "ari_std": 0.04537726938818345,
+        "ari_ci95_low": 0.9319340959177248,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 637.7888454082575,
+        "contrast_std": 317.8091728601456,
+        "contrast_ci95_low": 351.3666673153456,
+        "contrast_ci95_high": 900.3211606239187
+      },
+      {
+        "model": "Direct Spectral on W",
+        "obs_ratio": 4.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 2015.0044862459733,
+        "contrast_std": 861.5588169101745,
+        "contrast_ci95_low": 1375.453380803097,
+        "contrast_ci95_high": 2879.062815761964
+      },
+      {
+        "model": "Direct Spectral on W",
+        "obs_ratio": 6.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 3003.736999305296,
+        "contrast_std": 1029.7446207547746,
+        "contrast_ci95_low": 2099.9398131255116,
+        "contrast_ci95_high": 3878.4805395496937
+      },
+      {
+        "model": "Direct Spectral on W",
+        "obs_ratio": 10.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 10691.304840747904,
+        "contrast_std": 6289.275013830472,
+        "contrast_ci95_low": 5828.383942497645,
+        "contrast_ci95_high": 16826.52978610836
+      },
+      {
+        "model": "Direct Spectral on W",
+        "obs_ratio": 20.0,
+        "ari_mean": 1.0,
+        "ari_std": 0.0,
+        "ari_ci95_low": 1.0,
+        "ari_ci95_high": 1.0,
+        "contrast_mean": 501483.6396874681,
+        "contrast_std": 762374.0395129662,
+        "contrast_ci95_low": 42051.48593809079,
+        "contrast_ci95_high": 1273577.698587388
+      }
+    ]
+  }
+}

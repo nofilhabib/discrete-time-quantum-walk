@@ -13,25 +13,29 @@ Outputs CSV/JSON artifacts and 5 publication-style figures into
 from __future__ import annotations
 
 import json
+import resource
 import sys
 import time
 import tracemalloc
 from pathlib import Path
 
 import matplotlib
-import networkx as nx
 import numpy as np
 import pandas as pd
-from sklearn.metrics import adjusted_rand_score
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+SCRIPTS_DIR = Path(__file__).resolve().parent
+for _p in (SRC_DIR, SCRIPTS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+from _experiment_utils import json_sanitize, provenance_metadata, summarize_samples
+
+from dtqw.baselines import deduplicated_lazy_rw_grid
 from dtqw.finance import (
     DEFAULT_CACHE_PATH,
     build_partial_corr_graph,
@@ -45,11 +49,8 @@ from dtqw.graph import (
     from_adjacency_matrix,
 )
 from dtqw.metrics import (
-    affinity_from_transition,
-    cluster_affinity_spectral,
     eigenvalue_degeneracy_summary,
-    per_community_block_contrast,
-    per_community_f1_hungarian,
+    score_community_kernel,
 )
 from dtqw.multiscale import build_multiscale_network
 from dtqw.operators import build_evolution_operator
@@ -108,21 +109,15 @@ def _score_matrix_strict(
     graph: CommunityGraph,
     cluster_seed: int = 42,
 ) -> dict[str, float]:
-    """Evaluate affinity A = 0.5*(M + M^T) with strictly zeroed diagonal A_ii = 0."""
-    y_true = graph.node_to_community
-    K = len(graph.communities)
-    aff = affinity_from_transition(M)
-    assert np.all(np.diag(aff) == 0.0)
-    y_spec = cluster_affinity_spectral(aff, num_clusters=K, seed=cluster_seed)
-    f1 = per_community_f1_hungarian(y_true, y_spec)
-    contr = per_community_block_contrast(aff, graph)
-    smallest_cid = min(graph.communities.keys(), key=lambda c: len(graph.communities[c]))
+    """Delegate to canonical ``dtqw.metrics.score_community_kernel`` (strict A_ii = 0)."""
+    sc = score_community_kernel(M, graph, seed=cluster_seed, include_louvain=False)
     return {
-        "ari": float(adjusted_rand_score(y_true, y_spec)),
-        "worst_f1": float(f1.worst_f1),
-        "macro_f1": float(f1.macro_f1),
-        "smallest_f1": float(f1.per_community_f1[smallest_cid]),
-        "smallest_contrast": float(contr[smallest_cid]),
+        "ari": float(sc["ari"]),  # type: ignore[arg-type]
+        "worst_f1": float(sc["worst_f1"]),  # type: ignore[arg-type]
+        "macro_f1": float(sc["macro_f1"]),  # type: ignore[arg-type]
+        "smallest_f1": float(sc["smallest_f1"]),  # type: ignore[arg-type]
+        "smallest_contrast": float(sc["smallest_contrast"]),  # type: ignore[arg-type]
+        "weakest_contrast": float(sc["weakest_contrast"]),  # type: ignore[arg-type]
     }
 
 
@@ -346,8 +341,16 @@ def run_identity_and_init_audit(g_ms: CommunityGraph, g_stage1: CommunityGraph, 
 # ---------------------------------------------------------------------------
 
 
-def run_scaling_benchmark() -> pd.DataFrame:
-    print("[2/6] Running N x N Szegedy scalability benchmark (N = 60, 200, 500, 1000)...")
+def _current_process_rss_peak_mb() -> float:
+    """Return process peak RSS in MB (macOS ru_maxrss is in bytes; Linux is in KiB)."""
+    ru = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    if sys.platform == "darwin":
+        return ru / (1024.0 * 1024.0)
+    return ru / 1024.0
+
+
+def run_scaling_benchmark(num_trials: int = 5) -> pd.DataFrame:
+    print(f"[2/6] Running N x N Szegedy scalability benchmark (N = 60, 200, 500, 1000; {num_trials} trials each)...")
     rows = []
     rng = np.random.default_rng(42)
 
@@ -364,20 +367,29 @@ def run_scaling_benchmark() -> pd.DataFrame:
         D = 2 * M
         density = 2.0 * M / (N * (N - 1))
 
-        # Benchmark N x N Szegedy solver (warm-up excluded? measure cleanly with tracemalloc)
-        tracemalloc.start()
-        t0 = time.perf_counter()
-        P_nxn = szegedy_infinite_time_average(W, init="incoherent_ports", normalization="target_degree")
-        t_nxn = time.perf_counter() - t0
-        _, peak_nxn = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-        assert P_nxn.shape == (N, N)
+        # Run ``num_trials`` fresh timings for exact median / IQR runtime & memory
+        trial_times: list[float] = []
+        peak_traced_mbs: list[float] = []
+        P_nxn = None
+        for _ in range(num_trials):
+            tracemalloc.start()
+            t0 = time.perf_counter()
+            P_nxn = szegedy_infinite_time_average(W, init="incoherent_ports", normalization="target_degree")
+            trial_times.append(time.perf_counter() - t0)
+            _, peak_nxn = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+            peak_traced_mbs.append(peak_nxn / (1024.0 * 1024.0))
+        assert P_nxn is not None and P_nxn.shape == (N, N)
+        t_stats = summarize_samples(trial_times)
+        rss_peak_mb = _current_process_rss_peak_mb()
 
-        # Benchmark full D x D Schur ONLY for N == 60 (for N >= 200, D >= 4800 -> O(D^3) dense is infeasible)
+        # Benchmark full D x D Schur ONLY up to N == 60 (for N >= 200, D >= 4800 -> O(D^3) dense is infeasible)
         t_schur = np.nan
         peak_schur_mb = np.nan
         frob_err = np.nan
+        schur_checked = False
         if N <= 60:
+            schur_checked = True
             g_tmp = from_adjacency_matrix(W)
             tracemalloc.start()
             t0 = time.perf_counter()
@@ -395,8 +407,16 @@ def run_scaling_benchmark() -> pd.DataFrame:
                 "M": M,
                 "D": D,
                 "density": density,
-                "nxn_time_sec": t_nxn,
-                "nxn_peak_mb": peak_nxn / (1024.0 * 1024.0),
+                "num_trials": num_trials,
+                "nxn_time_sec": t_stats["median"],
+                "nxn_time_median_sec": t_stats["median"],
+                "nxn_time_iqr_sec": t_stats["iqr"],
+                "nxn_time_mean_sec": t_stats["mean"],
+                "nxn_time_std_sec": t_stats["std"],
+                "nxn_peak_mb": float(np.max(peak_traced_mbs)),
+                "process_rss_peak_mb": rss_peak_mb,
+                "schur_cross_checked": schur_checked,
+                "schur_cross_check_max_N": 60,
                 "schur_time_sec": t_schur,
                 "schur_peak_mb": peak_schur_mb,
                 "schur_dense_est_gb": (D * D * 16.0) / (1024.0 ** 3),
@@ -407,37 +427,36 @@ def run_scaling_benchmark() -> pd.DataFrame:
     df = pd.DataFrame(rows)
     df.to_csv(OUT_DIR / "scaling_benchmark.csv", index=False)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.6), constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(12.6, 4.8), constrained_layout=True)
     ax = axes[0]
-    ax.loglog(df["N"], df["nxn_time_sec"], "o-", color="#2b6cb0", lw=2.2, ms=6.5, label="$N\\times N$ Szegedy solver (exact)")
-    # Reference O(N^3) slope anchored at N=200
+    ax.loglog(df["N"], df["nxn_time_median_sec"], "o-", color="#2b6cb0", lw=2.2, ms=6.5, label=f"$N\\times N$ Szegedy median ({num_trials} trials)")
     n_arr = df["N"].to_numpy(dtype=float)
-    ref_n3 = float(df.loc[df["N"] == 200, "nxn_time_sec"].iloc[0]) * (n_arr / 200.0) ** 3
+    ref_n3 = float(df.loc[df["N"] == 200, "nxn_time_median_sec"].iloc[0]) * (n_arr / 200.0) ** 3
     ax.loglog(n_arr, ref_n3, ":", color="#64748b", lw=1.4, label="$O(N^3)$ reference")
-    # Extrapolated D x D Schur time from N=60 using (D/D_60)^3
     d_arr = df["D"].to_numpy(dtype=float)
     t60_s = float(df.loc[df["N"] == 60, "schur_time_sec"].iloc[0])
     d60 = float(df.loc[df["N"] == 60, "D"].iloc[0])
-    ax.scatter([60], [t60_s], s=65, marker="s", color="#c53030", zorder=4, label="Dense $D\\times D$ Schur (measured $N=60$)")
+    ax.scatter([60], [t60_s], s=65, marker="s", color="#c53030", zorder=4, label="Dense $D\\times D$ Schur (checked $N\\leq 60$)")
     ax.loglog(n_arr, t60_s * (d_arr / d60) ** 3, "--", color="#c53030", alpha=0.65, lw=1.6, label="Dense $D\\times D$ Schur ($O(D^3)$ extrap.)")
     ax.set_xlabel("Number of vertices $N$ (density $\\approx 12\\%$)")
     ax.set_ylabel("Wall-clock runtime (s)")
     ax.set_title("(a) Exact $\\bar{P}(\\infty)$ Runtime Scaling", fontweight="bold")
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", fontsize=8.0)
+    ax.legend(frameon=True, facecolor="white", fontsize=8.0, loc="upper left")
 
     ax = axes[1]
-    ax.loglog(df["N"], df["nxn_peak_mb"], "o-", color="#0d9488", lw=2.2, ms=6.5, label="$N\\times N$ Szegedy peak RAM (traced)")
+    ax.loglog(df["N"], df["nxn_peak_mb"], "o-", color="#0d9488", lw=2.2, ms=6.5, label="$N\\times N$ Szegedy tracemalloc peak")
+    ax.loglog(df["N"], df["process_rss_peak_mb"], "d-.", color="#2563eb", lw=1.8, ms=5.5, label="Process RSS peak (getrusage)")
     ax.loglog(df["N"], df["schur_dense_est_gb"] * 1024.0, "--", color="#c53030", lw=1.8, label="Single dense $D\\times D$ complex128 matrix")
     ax.axhline(16 * 1024.0, color="#64748b", ls=":", lw=1.2, label="16 GB RAM ceiling")
     ax.set_xlabel("Number of vertices $N$ (density $\\approx 12\\%$)")
     ax.set_ylabel("Memory (MB)")
     ax.set_title("(b) Memory Footprint: $O(N^2)$ vs. $O(D^2)$", fontweight="bold")
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", fontsize=8.0)
+    ax.legend(frameon=True, facecolor="white", fontsize=7.8, loc="upper left")
 
     fig.suptitle("Exact $N\\times N$ Szegedy Solver Scaling (Zero Dense $D\\times D$ Allocation)", fontweight="bold", y=1.03)
-    fig.savefig(OUT_DIR / "scaling_nxn_vs_schur.png", bbox_inches="tight")
+    fig.savefig(OUT_DIR / "scaling_nxn_vs_schur.png", bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return df
 
@@ -528,7 +547,7 @@ def run_phase_grover_continuity(g_ms: CommunityGraph, g_stage1: CommunityGraph) 
     ax.set_title("(b) Global $\\theta \\in (0, 2\\pi)$ Variation & Degeneracy Lift", fontweight="bold")
 
     fig.suptitle("Rank-1 Weighted Phase-Grover Continuity & Dark-Subspace Invariance Check", fontweight="bold", y=1.03)
-    fig.savefig(OUT_DIR / "phase_grover_continuity.png", bbox_inches="tight")
+    fig.savefig(OUT_DIR / "phase_grover_continuity.png", bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return df
 
@@ -642,22 +661,28 @@ def run_self_loop_lazy_sweep(g_stage1: CommunityGraph) -> pd.DataFrame:
     ax.legend(frameon=True, facecolor="white", fontsize=7.6)
     _add_plazy_top_axis(ax)
 
-    # Panel (c): ARI & Worst-F1
+    # Panel (c): ARI & Worst-F1 (zero clipped points)
     ax = axes[2]
     ax.plot(sub_s1["alpha"], sub_s1["ari"], "s-", color="#c53030", lw=2.0, ms=5.2, label="Stage 1 ARI")
     ax.plot(sub_s1["alpha"], sub_s1["worst_f1"], "s--", color="#f97316", lw=1.8, ms=4.8, label="Stage 1 Worst-F1")
     ax.plot(sub_ms["alpha"], sub_ms["ari"], "o-", color="#2b6cb0", lw=2.0, ms=5.2, label="[5,15,40] ARI")
     ax.plot(sub_ms["alpha"], sub_ms["worst_f1"], "o--", color="#0d9488", lw=1.8, ms=4.8, label="[5,15,40] Worst-F1")
+    min_c = min(
+        float(sub_s1["ari"].min()),
+        float(sub_s1["worst_f1"].min()),
+        float(sub_ms["ari"].min()),
+        float(sub_ms["worst_f1"].min()),
+    )
     ax.set_xlabel("Strength-scaled self-loop $\\alpha$")
     ax.set_ylabel("Score")
-    ax.set_ylim(0.65, 1.02)
+    ax.set_ylim(max(0.0, min(0.65, min_c - 0.05)), 1.03)
     ax.set_title("(c) Recovery Stability vs. $\\alpha$ ($p_{\\mathrm{lazy}}$)", fontweight="bold", pad=12)
     ax.grid(True, ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", fontsize=7.8, loc="lower left")
+    ax.legend(frameon=True, facecolor="white", fontsize=7.6, loc="lower left")
     _add_plazy_top_axis(ax)
 
     fig.suptitle("Self-Loop / Lazy Weighted Grover Sweep ($w_{ii}=\\alpha s_i$, $p_{\\mathrm{lazy}}=\\alpha/(1+\\alpha) \\in [0, 0.5]$)", fontweight="bold", y=1.04)
-    fig.savefig(OUT_DIR / "self_loop_lazy_sweep.png", bbox_inches="tight")
+    fig.savefig(OUT_DIR / "self_loop_lazy_sweep.png", bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return df
 
@@ -667,14 +692,14 @@ def run_self_loop_lazy_sweep(g_stage1: CommunityGraph) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 
-def run_bridge_coupling_collapse() -> pd.DataFrame:
-    print("[5/6] Running upward multi-edge inter-cluster coupling sweep...")
+def run_bridge_coupling_collapse(num_seeds: int = 15) -> pd.DataFrame:
+    print(f"[5/6] Running upward multi-edge inter-cluster coupling sweep ({num_seeds} seeds, intra=(0.6, 1.0))...")
     ratios = [0.05, 0.10, 0.20, 0.35, 0.50, 0.75, 1.0, 1.5, 2.0, 3.0]
-    num_seeds = 5
     rows = []
 
     for r in ratios:
         rec = {
+            "total_cut_ratio": [],
             "reff_comp_small": [],
             "reff_comp_large": [],
             "reff_comp_inter": [],
@@ -688,29 +713,34 @@ def run_bridge_coupling_collapse() -> pd.DataFrame:
             "crw3_worst_f1": [],
         }
         for seed in range(num_seeds):
-            # Base topology with w_in ~ Uniform(0.8, 1.0) -> mean 0.9, and w_out = r * 0.9
+            # Consistent intra_weight_range=(0.6, 1.0), inter_weight_range=(0.6*r, 1.0*r) -> mean ratio == r
             g_base, _ = build_multiscale_network(
                 (5, 15, 40),
                 seed=seed,
                 weighted=True,
-                intra_weight_range=(0.8, 1.0),
-                inter_weight_range=(0.8 * r, 1.0 * r),
+                intra_weight_range=(0.6, 1.0),
+                inter_weight_range=(0.6 * r, 1.0 * r),
             )
             comm = g_base.node_to_community
             _, _, R_eff = compute_effective_resistances(g_base.weights)
 
             small_vals, large_vals, inter_vals = [], [], []
+            intra_sum, inter_sum = 0.0, 0.0
             for u, v in g_base.edges:
                 if u == v:
                     continue
-                val = 1.0 - float(g_base.weights[u, v]) * float(R_eff[u, v])
+                w_uv = float(g_base.weights[u, v])
+                val = 1.0 - w_uv * float(R_eff[u, v])
                 if comm[u] == comm[v]:
+                    intra_sum += w_uv
                     if comm[u] == 0:
                         small_vals.append(val)
                     elif comm[u] == 2:
                         large_vals.append(val)
                 else:
+                    inter_sum += w_uv
                     inter_vals.append(val)
+            rec["total_cut_ratio"].append(inter_sum / max(intra_sum, 1e-15))
             rec["reff_comp_small"].append(float(np.mean(small_vals)))
             rec["reff_comp_large"].append(float(np.mean(large_vals)))
             rec["reff_comp_inter"].append(float(np.mean(inter_vals)))
@@ -800,8 +830,8 @@ def run_bridge_coupling_collapse() -> pd.DataFrame:
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
     ax.legend(frameon=True, facecolor="white", fontsize=7.8, loc="lower left")
 
-    fig.suptitle("Upward Multi-Edge Inter-Cluster Coupling Stress Test ([5, 15, 40], 5 Seeds)", fontweight="bold", y=1.03)
-    fig.savefig(OUT_DIR / "bridge_coupling_collapse.png", bbox_inches="tight")
+    fig.suptitle(f"Upward Multi-Edge Inter-Cluster Coupling Stress Test ([5, 15, 40], {num_seeds} Seeds)", fontweight="bold", y=1.03)
+    fig.savefig(OUT_DIR / "bridge_coupling_collapse.png", bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return df
 
@@ -816,7 +846,7 @@ def _eval_rw_grid_on_graphs(
     T_values: list[int],
     gammas: list[float],
     benchmark_name: str,
-) -> tuple[pd.DataFrame, dict[str, float]]:
+) -> tuple[pd.DataFrame, dict[str, float], dict[str, object]]:
     # Weighted Grover reference
     wg_scores = []
     for g in graphs:
@@ -827,12 +857,18 @@ def _eval_rw_grid_on_graphs(
     }
     wg_summary.update({f"{k}_std": float(np.std([s[k] for s in wg_scores])) for k in wg_scores[0].keys()})
 
+    distinct_configs, grid_meta = deduplicated_lazy_rw_grid(T_values, gammas, ("instantaneous", "cesaro"))
+    distinct_set = set(distinct_configs)
+
     rows = []
     for gamma in gammas:
         for mode in ("instantaneous", "cesaro"):
-            # Precompute powers up to max T per graph
-            max_T = max(T_values)
-            acc_by_T: dict[int, list[dict[str, float]]] = {T: [] for T in T_values}
+            # Only evaluate distinct (gamma, mode, T) configurations (e.g., 73 instead of 84)
+            target_Ts = [T for T in T_values if (float(gamma), mode, int(T)) in distinct_set]
+            if not target_Ts:
+                continue
+            max_T = max(target_Ts)
+            acc_by_T: dict[int, list[dict[str, float]]] = {T: [] for T in target_Ts}
             for g in graphs:
                 P_rw = classical_rw_transition_matrix(g, use_edge_weights=True)
                 N = g.num_nodes
@@ -848,20 +884,22 @@ def _eval_rw_grid_on_graphs(
                             M_raw, g.degrees, normalization="target_degree", strengths=g.strengths
                         )
                         acc_by_T[t].append(_score_matrix_strict(M_norm, g))
-            for T in T_values:
+            for T in target_Ts:
                 sc_list = acc_by_T[T]
                 row = {
                     "benchmark": benchmark_name,
                     "gamma": gamma,
                     "mode": mode,
                     "T": T,
+                    "column_scale": "strength",
+                    "oracle": False,
                 }
                 for k in sc_list[0].keys():
                     row[k] = float(np.mean([s[k] for s in sc_list]))
                     row[f"{k}_std"] = float(np.std([s[k] for s in sc_list]))
                 rows.append(row)
 
-    return pd.DataFrame(rows), wg_summary
+    return pd.DataFrame(rows), wg_summary, grid_meta
 
 
 def run_classical_lazy_rw_baseline(g_stage1: CommunityGraph) -> tuple[pd.DataFrame, dict]:
@@ -870,8 +908,8 @@ def run_classical_lazy_rw_baseline(g_stage1: CommunityGraph) -> tuple[pd.DataFra
     gammas = [0.0, 0.1, 0.3, 0.5, 0.7, 0.9]
 
     ms_graphs = [build_multiscale_network((5, 15, 40), seed=s, weighted=True)[0] for s in range(15)]
-    df_ms, wg_ms = _eval_rw_grid_on_graphs(ms_graphs, T_values, gammas, "multiscale_5_15_40")
-    df_s1, wg_s1 = _eval_rw_grid_on_graphs([g_stage1], T_values, gammas, "equity_stage1")
+    df_ms, wg_ms, grid_meta = _eval_rw_grid_on_graphs(ms_graphs, T_values, gammas, "multiscale_5_15_40")
+    df_s1, wg_s1, _ = _eval_rw_grid_on_graphs([g_stage1], T_values, gammas, "equity_stage1")
 
     df_all = pd.concat([df_ms, df_s1], ignore_index=True)
     df_all.to_csv(OUT_DIR / "classical_lazy_rw_baseline.csv", index=False)
@@ -895,15 +933,18 @@ def run_classical_lazy_rw_baseline(g_stage1: CommunityGraph) -> tuple[pd.DataFra
     ):
         sub_ces = df_b[df_b["mode"] == "cesaro"]
         sub_inst = df_b[df_b["mode"] == "instantaneous"]
+        t1_ref = df_b[df_b["T"] == 1].iloc[0]
 
         for col_idx, (metric, ylabel) in enumerate([("ari", "Global Spectral ARI ($A_{ii}=0$)"), ("worst_f1", "Worst-Community F1 ($A_{ii}=0$)")]):
             ax = axes[row_idx, col_idx]
             for gamma in gammas:
                 col, marker, ls = cmap_g[gamma]
                 s_c = sub_ces[sub_ces["gamma"] == gamma].sort_values("T")
+                ts_plot = np.concatenate([[1], s_c["T"].to_numpy()])
+                ys_plot = np.concatenate([[float(t1_ref[metric])], s_c[metric].to_numpy()])
                 lbl = f"CRW $\\gamma={gamma:g}$ (Cesàro)" if gamma > 0 else "Std CRW $\\gamma=0$ (Cesàro)"
-                ax.plot(s_c["T"], s_c[metric], marker=marker, ls=ls, color=col, lw=1.6, ms=4.5, label=lbl)
-            # Also overlay best instantaneous lazy RW curve (gamma=0.5)
+                ax.plot(ts_plot, ys_plot, marker=marker, ls=ls, color=col, lw=1.6, ms=4.5, label=lbl)
+            # Also overlay instantaneous std CRW curve (gamma=0.0)
             s_i0 = sub_inst[sub_inst["gamma"] == 0.0].sort_values("T")
             ax.plot(s_i0["T"], s_i0[metric], "x:", color="#64748b", lw=1.3, ms=5.0, label="Std CRW $P^T$ (inst.)")
 
@@ -919,28 +960,38 @@ def run_classical_lazy_rw_baseline(g_stage1: CommunityGraph) -> tuple[pd.DataFra
             ax.set_xticklabels([str(t) for t in T_values])
             ax.set_xlabel("Stopping horizon $T$")
             ax.set_ylabel(ylabel)
-            ax.set_ylim(0.25 if row_idx == 0 else 0.70, 1.03)
+            # Dynamic lower limit so ZERO data points (including 0.333 or lower) are clipped
+            min_data = min(float(df_b[metric].min()), float(wg_b[metric]))
+            y_lo = max(0.0, min(0.25 if row_idx == 0 else 0.70, min_data - 0.06))
+            ax.set_ylim(y_lo, 1.04)
             ax.set_title(f"{title_pfx} — {ylabel}", fontweight="bold")
             ax.grid(True, which="both", ls=":", color="#e2e8f0")
-            if row_idx == 0 and col_idx == 1:
-                ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.3, loc="lower right", ncol=2)
-            elif row_idx == 1 and col_idx == 1:
-                ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.3, loc="lower right", ncol=2)
+            if col_idx == 1:
+                ax.legend(
+                    frameon=True,
+                    facecolor="white",
+                    framealpha=0.95,
+                    fontsize=7.3,
+                    loc="upper center",
+                    bbox_to_anchor=(0.5, -0.18),
+                    ncol=2,
+                )
 
     fig.suptitle("Referee-Blocker Baseline: Weighted Grover $\\bar{P}(\\infty)$ vs. Classical RW & Lazy RW ($P_{\\mathrm{lazy}}(\\gamma)$, strict $A_{ii}=0$)", fontweight="bold", y=1.02)
-    fig.savefig(OUT_DIR / "classical_lazy_rw_baseline.png", bbox_inches="tight")
+    fig.savefig(OUT_DIR / "classical_lazy_rw_baseline.png", bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
 
     summary = {
+        "grid_deduplication": grid_meta,
         "multiscale_5_15_40": {
-            "weighted_grover": wg_ms,
-            "best_crw_any_gamma_T_by_worst_f1": df_ms.loc[df_ms["worst_f1"].idxmax()].to_dict(),
-            "best_crw_any_gamma_T_by_ari": df_ms.loc[df_ms["ari"].idxmax()].to_dict(),
+            "weighted_grover": {**wg_ms, "column_scale": "degree", "oracle": False},
+            "best_crw_any_gamma_T_by_worst_f1": {**df_ms.loc[df_ms["worst_f1"].idxmax()].to_dict(), "oracle": True},
+            "best_crw_any_gamma_T_by_ari": {**df_ms.loc[df_ms["ari"].idxmax()].to_dict(), "oracle": True},
         },
         "equity_stage1": {
-            "weighted_grover": wg_s1,
-            "best_crw_any_gamma_T_by_worst_f1": df_s1.loc[df_s1["worst_f1"].idxmax()].to_dict(),
-            "best_crw_any_gamma_T_by_ari": df_s1.loc[df_s1["ari"].idxmax()].to_dict(),
+            "weighted_grover": {**wg_s1, "column_scale": "degree", "oracle": False},
+            "best_crw_any_gamma_T_by_worst_f1": {**df_s1.loc[df_s1["worst_f1"].idxmax()].to_dict(), "oracle": True},
+            "best_crw_any_gamma_T_by_ari": {**df_s1.loc[df_s1["ari"].idxmax()].to_dict(), "oracle": True},
         },
     }
     return df_all, summary
@@ -970,9 +1021,20 @@ def main() -> None:
     df_br = run_bridge_coupling_collapse()
     df_lazy, lazy_summary = run_classical_lazy_rw_baseline(g_stage1)
 
+    identities["provenance"] = provenance_metadata(
+        "run_pre_expose_verification.py",
+        seeds={"scaling_seed": 42, "cluster_seed": 42, "bridge_seeds": 15, "lazy_rw_ms_seeds": 15},
+        extra={
+            "scaling_num_trials": 5,
+            "schur_cross_check_max_N": 60,
+            "stage2_negative_handling": "clip_zero",
+            "crw_include_t0": False,
+        },
+    )
+    identities["scaling_benchmark"] = df_scale.to_dict(orient="records")
     identities["lazy_rw_baseline_summary"] = lazy_summary
     with open(OUT_DIR / "verification_summary.json", "w", encoding="utf-8") as fh:
-        json.dump(identities, fh, indent=2)
+        json.dump(json_sanitize(identities), fh, indent=2)
 
     print("\n" + "=" * 96)
     print("PRE-EXPOSE VERIFICATION SUITE COMPLETE")
@@ -994,14 +1056,21 @@ def main() -> None:
             ]
         ].to_string(index=False)
     )
-    print("\n--- Classical Lazy RW Referee-Blocker Summary (Strict A_ii = 0) ---")
-    for bname, info in lazy_summary.items():
+    gmeta = lazy_summary["grid_deduplication"]
+    print(
+        f"\n--- Classical Lazy RW Referee-Blocker Summary (Strict A_ii = 0; "
+        f"{gmeta['num_distinct']} distinct configs deduplicated from {gmeta['total_cartesian']}) ---"
+    )
+    for bname in ("multiscale_5_15_40", "equity_stage1"):
+        info = lazy_summary[bname]
         wg = info["weighted_grover"]
         best = info["best_crw_any_gamma_T_by_worst_f1"]
         print(
-            f"  {bname:<20}: W.Grover ARI={wg['ari']:.3f}, WorstF1={wg['worst_f1']:.3f}, SmallContr={wg['smallest_contrast']:.2f} | "
-            f"Best Lazy/Std CRW ({best['mode']}, gamma={best['gamma']}, T={int(best['T'])}) "
-            f"ARI={best['ari']:.3f}, WorstF1={best['worst_f1']:.3f}, SmallContr={best['smallest_contrast']:.2f}"
+            f"  {bname:<20}: W.Grover ARI={wg['ari']:.3f}, WorstF1={wg['worst_f1']:.3f}, "
+            f"WeakContr={wg['weakest_contrast']:.2f} (SmallContr={wg['smallest_contrast']:.2f}) | "
+            f"Best Lazy/Std CRW [oracle={best['oracle']}] ({best['mode']}, gamma={best['gamma']}, T={int(best['T'])}) "
+            f"ARI={best['ari']:.3f}, WorstF1={best['worst_f1']:.3f}, "
+            f"WeakContr={best['weakest_contrast']:.2f} (SmallContr={best['smallest_contrast']:.2f})"
         )
 
 
