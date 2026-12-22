@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Literal, Sequence
+import warnings
 
 import networkx as nx
 import numpy as np
@@ -68,8 +69,91 @@ class CommunityGraph:
     community_names: dict[int, str] | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.num_nodes, (int, np.integer)) or isinstance(self.num_nodes, bool) or self.num_nodes <= 0:
+            raise ValueError(f"num_nodes must be a positive integer, got {self.num_nodes!r}.")
+
+        N = int(self.num_nodes)
         if not self.labels_1based:
-            object.__setattr__(self, "labels_1based", tuple(range(1, self.num_nodes + 1)))
+            object.__setattr__(self, "labels_1based", tuple(range(1, N + 1)))
+        elif len(self.labels_1based) != N:
+            raise ValueError(
+                f"labels_1based must have length {N}, got {len(self.labels_1based)}."
+            )
+
+        # Validate weight matrix: square, finite, symmetric, non-negative
+        W = np.asarray(self.weights, dtype=float)
+        if W.ndim != 2 or W.shape != (N, N):
+            raise ValueError(f"weights must have shape {(N, N)}, got {W.shape}.")
+        if not np.all(np.isfinite(W)):
+            raise ValueError("weights must contain only finite values.")
+        if not np.allclose(W, W.T, atol=1e-12):
+            raise ValueError("weights must be symmetric.")
+        if np.any(W < 0.0):
+            raise ValueError(
+                f"weights must be non-negative (min entry={float(np.min(W)):.3e})."
+            )
+
+        # Validate edges: canonical (0 <= u <= v < N), unique, exact match with weights > 0
+        edge_set: set[tuple[int, int]] = set()
+        expected_nbrs: list[set[int]] = [set() for _ in range(N)]
+        for edge in self.edges:
+            if len(edge) != 2:
+                raise ValueError(f"Each edge must be a 2-tuple, got {edge!r}.")
+            u, v = int(edge[0]), int(edge[1])
+            if not (0 <= u <= v < N):
+                raise ValueError(
+                    f"Edge {(u, v)} must satisfy 0 <= u <= v < {N}."
+                )
+            if (u, v) in edge_set:
+                raise ValueError(f"Duplicate edge {(u, v)} in CommunityGraph.edges.")
+            if W[u, v] <= 0.0 or W[v, u] <= 0.0:
+                raise ValueError(
+                    f"Edge {(u, v)} listed in edges has non-positive weight ({W[u, v]}, {W[v, u]})."
+                )
+            edge_set.add((u, v))
+            expected_nbrs[u].add(v)
+            if u != v:
+                expected_nbrs[v].add(u)
+
+        nz_u, nz_v = np.where(np.triu(W) > 0.0)
+        weight_edge_set = {(int(u), int(v)) for u, v in zip(nz_u, nz_v)}
+        if weight_edge_set != edge_set:
+            missing = sorted(weight_edge_set - edge_set)
+            extra = sorted(edge_set - weight_edge_set)
+            raise ValueError(
+                f"Inconsistency between edges and positive weights: "
+                f"missing from edges={missing[:5]}, extra in edges={extra[:5]}."
+            )
+
+        # Validate ports: length N, no duplicates, exact match with incident edges
+        if len(self.ports) != N:
+            raise ValueError(f"ports must have length {N}, got {len(self.ports)}.")
+        for i, nbrs in enumerate(self.ports):
+            if len(set(nbrs)) != len(nbrs):
+                raise ValueError(f"Duplicate port entries at node {i}: {nbrs!r}.")
+            port_set = {int(j) for j in nbrs}
+            if port_set != expected_nbrs[i]:
+                raise ValueError(
+                    f"ports[{i}]={nbrs!r} does not match incident edges {sorted(expected_nbrs[i])}."
+                )
+
+        # Validate community assignments
+        ntc = np.asarray(self.node_to_community, dtype=int)
+        if ntc.ndim != 1 or ntc.shape[0] != N:
+            raise ValueError(
+                f"node_to_community must have shape ({N},), got {ntc.shape}."
+            )
+        for i in range(N):
+            cid = int(ntc[i])
+            if cid not in self.communities or i not in self.communities[cid]:
+                raise ValueError(
+                    f"node_to_community[{i}]={cid} is inconsistent with communities mapping."
+                )
+
+        if self.node_names is not None and len(self.node_names) != N:
+            raise ValueError(
+                f"node_names must have length {N}, got {len(self.node_names)}."
+            )
 
     @property
     def num_edges(self) -> int:
@@ -90,8 +174,20 @@ class CommunityGraph:
 
     @property
     def adjacency(self) -> np.ndarray:
-        """Unweighted binary adjacency matrix."""
-        return (self.weights > 0).astype(float)
+        """Unweighted binary simple adjacency matrix (self-loops excluded)."""
+        A = (self.weights > 0).astype(float)
+        np.fill_diagonal(A, 0.0)
+        return A
+
+    @property
+    def self_loop_alphas(self) -> np.ndarray:
+        """Per-node laziness ratio ``alpha_i = w_ii / sum_{j != i} w_ij`` (0 if ``w_ii == 0``)."""
+        diag = np.diag(self.weights)
+        off_strengths = self.weights.sum(axis=1) - diag
+        alphas = np.zeros(self.num_nodes, dtype=float)
+        has_off = off_strengths > 0.0
+        alphas[has_off] = diag[has_off] / off_strengths[has_off]
+        return alphas
 
     def is_connected(self) -> bool:
         return nx.is_connected(self.to_networkx())
@@ -149,6 +245,16 @@ def _mukai_2d_positions() -> dict[int, tuple[float, float]]:
     return pos
 
 
+def _canonical_ccw_angle(dx: float, dy: float, tol: float = 1e-12) -> float:
+    """Canonical CCW angle in ``(-pi, pi]`` immune to ``±pi`` / ``±0`` branch-cut noise."""
+    ang = float(np.arctan2(dy, dx))
+    if ang <= -np.pi + tol or ang >= np.pi - tol:
+        return float(np.pi)
+    if abs(ang) <= tol:
+        return 0.0
+    return ang
+
+
 def _compute_ports(
     num_nodes: int,
     edges: Sequence[tuple[int, int]],
@@ -165,7 +271,13 @@ def _compute_ports(
             adj[v].append(u)
 
     degrees = [len(nbrs) for nbrs in adj]
-    rng = np.random.default_rng(seed)
+    if port_ordering == "random":
+        if seed is None or isinstance(seed, bool) or not isinstance(seed, (int, np.integer)):
+            raise ValueError("port_ordering='random' requires an explicit integer `seed`.")
+        rng = np.random.default_rng(int(seed))
+    else:
+        rng = None
+
     ports: list[tuple[int, ...]] = []
     for i in range(num_nodes):
         nbrs = sorted(adj[i])
@@ -177,7 +289,7 @@ def _compute_ports(
             xi, yi = positions[i]
             ordered = sorted(
                 nbrs,
-                key=lambda j: float(np.arctan2(positions[j][1] - yi, positions[j][0] - xi)),
+                key=lambda j: (_canonical_ccw_angle(positions[j][0] - xi, positions[j][1] - yi), j),
             )
         elif port_ordering == "degree_desc":
             ordered = sorted(nbrs, key=lambda j: (-degrees[j], j))
@@ -187,6 +299,7 @@ def _compute_ports(
             else:
                 ordered = sorted(nbrs, key=lambda j: (-float(weights[i, j]), -degrees[j], j))
         elif port_ordering == "random":
+            assert rng is not None
             perm = rng.permutation(len(nbrs))
             ordered = [nbrs[idx] for idx in perm]
         else:
@@ -329,6 +442,7 @@ def from_adjacency_matrix(
     seed: int | None = None,
     threshold: float = 0.0,
     self_loop_alpha: float = 0.0,
+    keep_self_loops: bool = False,
     node_names: Sequence[str] | None = None,
     community_names: dict[int, str] | None = None,
 ) -> CommunityGraph:
@@ -338,31 +452,59 @@ def from_adjacency_matrix(
     empirical adjacency matrices.
 
     Args:
-        weight_matrix: Symmetric (N, N) matrix; entries <= ``threshold`` are dropped.
+        weight_matrix: Symmetric (N, N) non-negative matrix; entries <= ``threshold`` are dropped.
         communities: Optional community partition (0-based indices). Defaults to one
             single community containing all nodes.
         hubs: Optional 0-based hub indices. Defaults to empty tuple.
         port_ordering: Neighbor port ordering (``"ascending"``, ``"degree_desc"``,
             ``"weight_desc"``, or ``"random"``).
-        seed: RNG seed when ``port_ordering == "random"``.
-        threshold: Minimum strictly positive weight to include an edge.
+        seed: Explicit integer RNG seed required when ``port_ordering == "random"``.
+        threshold: Minimum strictly positive weight to include an edge (must be >= 0).
         self_loop_alpha: Optional lazy self-loop factor ``alpha >= 0``. When ``alpha > 0``,
             adds a self-loop ``(i, i)`` of weight ``w_ii = alpha * s_i`` where
             ``s_i = sum_{j != i} w_ij``. Defaults to ``0.0`` (simple graph).
+        keep_self_loops: If True, preserves positive diagonal entries of ``weight_matrix``
+            as explicit self-loops (mutually exclusive with ``self_loop_alpha > 0``).
+            If False (default) and ``weight_matrix`` contains positive diagonal entries,
+            emits a ``UserWarning`` before zeroing them.
         node_names: Optional display labels (e.g., ticker symbols) for each node.
         community_names: Optional mapping from community id to display name (e.g., sector).
     """
     W = np.asarray(weight_matrix, dtype=float)
-    if W.ndim != 2 or W.shape[0] != W.shape[1]:
-        raise ValueError(f"weight_matrix must be square, got shape {W.shape}.")
+    if W.ndim != 2 or W.shape[0] != W.shape[1] or W.shape[0] == 0:
+        raise ValueError(f"weight_matrix must be non-empty square, got shape {W.shape}.")
+    if not np.all(np.isfinite(W)):
+        raise ValueError("weight_matrix must contain only finite values.")
     if not np.allclose(W, W.T, atol=1e-12):
         raise ValueError("weight_matrix must be symmetric.")
+    if np.any(W < 0.0):
+        raise ValueError(
+            f"weight_matrix must be non-negative (min entry={float(np.min(W)):.3e})."
+        )
+    if threshold < 0.0:
+        raise ValueError(f"threshold must be >= 0, got {threshold}.")
     if self_loop_alpha < 0.0:
         raise ValueError(f"self_loop_alpha must be >= 0, got {self_loop_alpha}.")
+    if keep_self_loops and self_loop_alpha > 0.0:
+        raise ValueError("Cannot specify both keep_self_loops=True and self_loop_alpha > 0.")
 
-    num_nodes = W.shape[0]
-    cleaned = np.where(W > threshold, W, 0.0)
-    np.fill_diagonal(cleaned, 0.0)
+    # Enforce exact symmetry after passing atol=1e-12 validation
+    W_sym = 0.5 * (W + W.T)
+    num_nodes = W_sym.shape[0]
+    cleaned = np.where(W_sym > threshold, W_sym, 0.0)
+    diag_entries = np.diag(cleaned).copy()
+    has_user_loops = bool(np.any(diag_entries > 0.0))
+
+    if has_user_loops and not keep_self_loops:
+        warnings.warn(
+            "weight_matrix contains positive diagonal self-loops; dropping them "
+            "(pass keep_self_loops=True to preserve or self_loop_alpha > 0 to synthesize lazy loops).",
+            UserWarning,
+            stacklevel=2,
+        )
+        np.fill_diagonal(cleaned, 0.0)
+    elif not keep_self_loops:
+        np.fill_diagonal(cleaned, 0.0)
 
     edges_list: list[tuple[int, int]] = []
     for u in range(num_nodes):
@@ -370,7 +512,11 @@ def from_adjacency_matrix(
             if cleaned[u, v] > 0.0:
                 edges_list.append((u, v))
 
-    if self_loop_alpha > 0.0:
+    if keep_self_loops:
+        for i in range(num_nodes):
+            if cleaned[i, i] > 0.0:
+                edges_list.append((i, i))
+    elif self_loop_alpha > 0.0:
         nonloop_strengths = cleaned.sum(axis=1)
         for i in range(num_nodes):
             w_ii = float(self_loop_alpha * nonloop_strengths[i])
@@ -505,10 +651,26 @@ def rewire_degree_preserving(
 ) -> CommunityGraph:
     """Create a connected degree-preserving null-model graph via double-edge swaps.
 
-    Preserves the exact degree of every vertex (and retains the original community
-    labels for evaluating how much block-diagonal contrast vanishes when community
-    structure is randomized).
+    Only defined for connected, unweighted simple graphs (all edge weights == 1.0,
+    no self-loops): unweighted double-edge swaps cannot preserve vertex strengths on
+    weighted graphs. Preserves the exact degree of every vertex, community labels,
+    ``node_names``, and ``community_names``.
     """
+    if any(u == v for u, v in graph.edges):
+        raise ValueError(
+            "rewire_degree_preserving does not support graphs with self-loops."
+        )
+    edge_weights = [float(graph.weights[u, v]) for u, v in graph.edges]
+    if edge_weights and not np.allclose(edge_weights, 1.0, atol=1e-12):
+        raise ValueError(
+            "rewire_degree_preserving only supports unweighted simple graphs "
+            "(all edge weights must equal 1.0)."
+        )
+    if not graph.is_connected():
+        raise ValueError(
+            "rewire_degree_preserving requires a connected graph."
+        )
+
     g_nx = graph.to_networkx()
     swaps = 5 * graph.num_edges if nswap is None else nswap
 
@@ -526,6 +688,7 @@ def rewire_degree_preserving(
         edges=new_edges,
         port_ordering=port_ordering,
         positions=graph.positions if port_ordering == "geometric" else None,
+        weights=new_weights,
         seed=seed,
     )
 
@@ -541,4 +704,6 @@ def rewire_degree_preserving(
         labels_1based=graph.labels_1based,
         community_colors=dict(graph.community_colors),
         positions=graph.positions,
+        node_names=graph.node_names,
+        community_names=dict(graph.community_names) if graph.community_names is not None else None,
     )

@@ -8,13 +8,16 @@ Provides:
       - Stage 1 (Denoised): market-mode removal + Marchenko-Pastur RMT clipping +
         power sharpening (gamma) + MST U Top-k.
       - Stage 2 (Shrinkage Precision / Partial Correlation): Ledoit-Wolf inverse
-        covariance partial correlation magnitudes + MST U Top-k.
+        covariance partial correlations (default positive-clipped ``clip_zero``, with
+        explicit ``abs`` sensitivity mode) + MST U Top-k.
 """
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Literal, Sequence
+import warnings
 
 import networkx as nx
 import numpy as np
@@ -23,7 +26,11 @@ from sklearn.covariance import LedoitWolf
 
 from dtqw.graph import CommunityGraph, PortOrdering, from_adjacency_matrix
 
+logger = logging.getLogger(__name__)
+
 MarketRemovalMode = Literal["residualize", "top_eigenmode", "none"]
+MPNoiseVarianceMode = Literal["unit", "laloux"]
+PartialCorrNegativeMode = Literal["clip_zero", "abs"]
 
 # Fixed universe: 60 liquid US S&P 500 equities across 6 clear GICS sectors (10 each).
 US_SECTOR_UNIVERSE: dict[str, tuple[str, ...]] = {
@@ -218,20 +225,53 @@ def remove_market_mode(
 def marchenko_pastur_clip(
     corr: np.ndarray,
     num_obs: int,
+    fit_sigma2: MPNoiseVarianceMode = "unit",
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Apply Marchenko-Pastur RMT eigenvalue clipping to a correlation matrix.
 
-    Replaces all bulk eigenvalues ``lambda <= lambda_+ = (1 + sqrt(N / T_obs))^2``
-    with their arithmetic mean (preserving trace = N and positive semi-definiteness),
-    then rescales the reconstructed matrix back to unit diagonal correlations.
+    Replaces bulk eigenvalues ``lambda <= lambda_+ = sigma^2 (1 + sqrt(q_eff))^2`` with
+    their arithmetic mean. Note that this preserves ``Tr(C) = N`` *before* diagonal
+    rescaling; subsequently rescaling ``C_clean`` back to unit diagonal correlations
+    slightly perturbs the final spectrum (so exact trace/eigenvalue invariance holds only
+    pre-rescaling, while the final matrix is a valid unit-diagonal correlation matrix).
+
+    Args:
+        corr: Symmetric (N, N) correlation matrix.
+        num_obs: Number of return observations ``T_obs``.
+        fit_sigma2: Noise-variance convention for the MP upper edge:
+            * ``"unit"`` (default): fixed ``sigma^2 = 1.0``, ``q_eff = N / T_obs``.
+            * ``"laloux"``: Laloux signal-adjusted bulk noise variance
+              ``sigma^2 = mean(lambda_bulk)`` estimated after excluding modes above the
+              unit-variance edge, with ``q_eff = N_bulk / T_obs``.
     """
+    if num_obs <= 0:
+        raise ValueError(f"num_obs must be positive, got {num_obs}.")
+    if fit_sigma2 not in ("unit", "laloux"):
+        raise ValueError(f"Unknown fit_sigma2 mode: {fit_sigma2!r}")
+
     C = 0.5 * (corr + corr.T)
     N = C.shape[0]
     q = float(N) / float(num_obs)
-    lambda_plus = (1.0 + np.sqrt(q)) ** 2
-    lambda_minus = (1.0 - np.sqrt(q)) ** 2 if q <= 1.0 else 0.0
-
     evals, evecs = np.linalg.eigh(C)
+
+    if fit_sigma2 == "unit":
+        sigma2 = 1.0
+        q_eff = q
+    else:
+        # Laloux signal-adjusted bulk variance: exclude spikes above unit MP edge first
+        unit_edge = (1.0 + np.sqrt(q)) ** 2
+        init_bulk = evals <= unit_edge
+        if np.any(init_bulk):
+            sigma2 = float(np.mean(evals[init_bulk]))
+            q_eff = float(np.sum(init_bulk)) / float(num_obs)
+        else:
+            sigma2 = 1.0
+            q_eff = q
+        sigma2 = max(sigma2, 1e-10)
+
+    lambda_plus = sigma2 * (1.0 + np.sqrt(q_eff)) ** 2
+    lambda_minus = sigma2 * ((1.0 - np.sqrt(q_eff)) ** 2) if q_eff <= 1.0 else 0.0
+
     bulk_mask = evals <= lambda_plus
     clipped = evals.copy()
     if np.any(bulk_mask):
@@ -247,11 +287,24 @@ def marchenko_pastur_clip(
     np.fill_diagonal(C_clean, 1.0)
     C_clean = np.clip(C_clean, -1.0, 1.0)
 
+    num_signal = int(np.sum(~bulk_mask))
+    logger.info(
+        "Marchenko-Pastur clip (mode=%s): sigma2=%.4f, q_eff=%.4f, lambda+=%.4f, signal_modes=%d/%d.",
+        fit_sigma2,
+        sigma2,
+        q_eff,
+        lambda_plus,
+        num_signal,
+        N,
+    )
+
     info = {
         "q_ratio": q,
+        "q_eff": q_eff,
+        "sigma2": float(sigma2),
         "lambda_minus": float(lambda_minus),
         "lambda_plus": float(lambda_plus),
-        "num_signal_modes": float(np.sum(~bulk_mask)),
+        "num_signal_modes": float(num_signal),
         "max_eigenvalue": float(np.max(evals)),
     }
     return C_clean, info
@@ -260,14 +313,17 @@ def marchenko_pastur_clip(
 def sparsify_mst_topk(
     W: np.ndarray,
     top_k: int = 6,
-    fallback_eps: float = 1e-6,
+    fallback_eps: float | None = None,
+    fallback_scale: float = 0.05,
 ) -> np.ndarray:
     """Sparsify a symmetric non-negative affinity matrix via MST union symmetric Top-k.
 
     Guarantees a connected, symmetric, non-negative graph with zero diagonal.
-    If the positive support of ``W`` is itself disconnected, the smallest needed
-    bridging edges are given ``fallback_eps`` weight inside the MST so the graph
-    never has isolated nodes or disconnected components.
+    If the positive support of ``W`` is disconnected, minimal bridging edges are inserted
+    with a dynamic weight ``fallback_scale * min(W[W > 0])`` (unless explicit
+    ``fallback_eps`` is provided), staying strictly below all genuine positive edges while
+    avoiding artificial ultra-small ``1e-6`` bridges that degrade spectral conditioning,
+    and emitting a ``UserWarning``.
     """
     W_sym = np.asarray(W, dtype=float).copy()
     W_sym = 0.5 * (W_sym + W_sym.T)
@@ -275,23 +331,46 @@ def sparsify_mst_topk(
     W_sym = np.maximum(W_sym, 0.0)
     N = W_sym.shape[0]
 
-    # Build full weighted graph for Maximum Spanning Tree (positive weights preferred,
-    # fallback_eps only used if positive subgraph is disconnected).
+    pos_vals = W_sym[W_sym > 0.0]
+    if fallback_eps is not None:
+        if fallback_eps <= 0.0 or not np.isfinite(fallback_eps):
+            raise ValueError(f"fallback_eps must be finite and > 0, got {fallback_eps!r}.")
+        eps_val = float(fallback_eps)
+    elif len(pos_vals) > 0:
+        if not (0.0 < fallback_scale < 1.0):
+            raise ValueError(f"fallback_scale must lie in (0, 1), got {fallback_scale!r}.")
+        eps_val = float(fallback_scale) * float(np.min(pos_vals))
+    else:
+        eps_val = 1.0
+
+    # Build full weighted graph for Maximum Spanning Tree (genuine positive edges strictly
+    # preferred over eps_val whenever fallback_eps is None).
     g_full = nx.Graph()
     g_full.add_nodes_from(range(N))
     for i in range(N):
         for j in range(i + 1, N):
             w = float(W_sym[i, j])
-            g_full.add_edge(i, j, weight=w if w > 0.0 else fallback_eps)
+            g_full.add_edge(i, j, weight=w if w > 0.0 else eps_val)
 
     mst = nx.maximum_spanning_tree(g_full, weight="weight")
-    keep = np.zeros((N, N), dtype=bool)
     W_sparse = np.zeros((N, N), dtype=float)
+    num_fallback_edges = 0
 
     for u, v, data in mst.edges(data=True):
-        keep[u, v] = keep[v, u] = True
-        w_val = float(W_sym[u, v]) if W_sym[u, v] > 0.0 else float(data["weight"])
+        if W_sym[u, v] > 0.0:
+            w_val = float(W_sym[u, v])
+        else:
+            w_val = float(data["weight"])
+            num_fallback_edges += 1
         W_sparse[u, v] = W_sparse[v, u] = w_val
+
+    if num_fallback_edges > 0:
+        warnings.warn(
+            f"Positive support of W is disconnected; inserted {num_fallback_edges} fallback "
+            f"MST bridge edge(s) with dynamic weight {eps_val:.3e}.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     # Symmetric union of Top-k strongest positive neighbors per node
     k_eff = min(max(0, int(top_k)), N - 1)
@@ -307,7 +386,6 @@ def sparsify_mst_topk(
                 top_local = np.argpartition(row[pos_idx], -k_eff)[-k_eff:]
                 chosen = pos_idx[top_local]
             for j in chosen:
-                keep[i, j] = keep[j, i] = True
                 W_sparse[i, j] = W_sparse[j, i] = float(W_sym[i, j])
 
     np.fill_diagonal(W_sparse, 0.0)
@@ -355,6 +433,7 @@ def build_stage1_denoised_graph(
     top_k: int = 6,
     gamma: float = 2.0,
     market_removal: MarketRemovalMode = "residualize",
+    fit_sigma2: MPNoiseVarianceMode = "unit",
     port_ordering: PortOrdering = "weight_desc",
     self_loop_alpha: float = 0.0,
     node_names: Sequence[str] | None = None,
@@ -363,7 +442,9 @@ def build_stage1_denoised_graph(
     """Stage 1 (Denoised): market-mode removal + Marchenko-Pastur clipping + power sharpening + MST U Top-k."""
     X = _to_return_array(returns)
     corr_res = remove_market_mode(X, mode=market_removal)
-    corr_clean, mp_info = marchenko_pastur_clip(corr_res, num_obs=X.shape[0])
+    corr_clean, mp_info = marchenko_pastur_clip(
+        corr_res, num_obs=X.shape[0], fit_sigma2=fit_sigma2
+    )
 
     W_sharp = np.maximum(corr_clean, 0.0) ** float(gamma)
     np.fill_diagonal(W_sharp, 0.0)
@@ -391,23 +472,47 @@ def build_partial_corr_graph(
     returns: pd.DataFrame | np.ndarray,
     communities: dict[int, Sequence[int]],
     top_k: int = 6,
+    negative_handling: PartialCorrNegativeMode = "clip_zero",
     port_ordering: PortOrdering = "weight_desc",
     self_loop_alpha: float = 0.0,
     node_names: Sequence[str] | None = None,
     community_names: dict[int, str] | None = None,
-) -> tuple[CommunityGraph, dict[str, float]]:
-    """Stage 2 (Shrinkage Precision): Ledoit-Wolf partial correlations |Theta_ij|/sqrt(Theta_ii Theta_jj)."""
+) -> tuple[CommunityGraph, dict[str, float | str]]:
+    """Stage 2 (Shrinkage Precision): Ledoit-Wolf partial correlations ``rho_{ij|rest} = -Theta_ij/sqrt(Theta_ii Theta_jj)``.
+
+    Args:
+        negative_handling: How negative partial correlations are handled when building
+            the non-negative affinity graph:
+            * ``"clip_zero"`` (primary default): keep strictly positive conditional
+              co-movement ``max(rho_{ij|rest}, 0)`` so negative hedging links are not
+              converted into positive affinities.
+            * ``"abs"``: explicit sensitivity option using ``|rho_{ij|rest}|``.
+    """
+    if negative_handling not in ("clip_zero", "abs"):
+        raise ValueError(
+            f"negative_handling must be 'clip_zero' or 'abs', got {negative_handling!r}."
+        )
+
     X = _to_return_array(returns)
+    N = X.shape[1]
     X_std = (X - X.mean(axis=0, keepdims=True)) / np.maximum(X.std(axis=0, keepdims=True), 1e-12)
 
     lw = LedoitWolf(assume_centered=True).fit(X_std)
     precision = lw.precision_
     precision = 0.5 * (precision + precision.T)
     diag_prec = np.sqrt(np.maximum(np.diag(precision), 1e-12))
-    partial_abs = np.abs(precision) / np.outer(diag_prec, diag_prec)
-    np.fill_diagonal(partial_abs, 0.0)
+    # Signed partial correlation: rho_{ij|rest} = -Theta_ij / sqrt(Theta_ii Theta_jj)
+    pcorr = -precision / np.outer(diag_prec, diag_prec)
+    pcorr = 0.5 * (pcorr + pcorr.T)
+    np.fill_diagonal(pcorr, 0.0)
 
-    W_sparse = sparsify_mst_topk(partial_abs, top_k=top_k)
+    if negative_handling == "clip_zero":
+        W_pcorr = np.maximum(pcorr, 0.0)
+    else:
+        W_pcorr = np.abs(pcorr)
+    np.fill_diagonal(W_pcorr, 0.0)
+
+    W_sparse = sparsify_mst_topk(W_pcorr, top_k=top_k)
     graph = from_adjacency_matrix(
         weight_matrix=W_sparse,
         communities=communities,
@@ -416,10 +521,42 @@ def build_partial_corr_graph(
         node_names=node_names,
         community_names=community_names,
     )
-    diag = {
+
+    # Audit negative partial correlations (full matrix and selected graph edges, intra vs cross)
+    ntc = graph.node_to_community
+    triu = np.triu(np.ones((N, N), dtype=bool), k=1)
+    same_mask = (ntc[:, np.newaxis] == ntc[np.newaxis, :]) & triu
+    cross_mask = (ntc[:, np.newaxis] != ntc[np.newaxis, :]) & triu
+    edge_mask = (W_sparse > 0.0) & triu
+
+    neg_intra_all = int(np.sum((pcorr < 0.0) & same_mask))
+    neg_cross_all = int(np.sum((pcorr < 0.0) & cross_mask))
+    pos_intra_all = int(np.sum((pcorr > 0.0) & same_mask))
+    pos_cross_all = int(np.sum((pcorr > 0.0) & cross_mask))
+    neg_intra_sel = int(np.sum((pcorr < 0.0) & edge_mask & same_mask))
+    neg_cross_sel = int(np.sum((pcorr < 0.0) & edge_mask & cross_mask))
+
+    logger.info(
+        "Stage 2 partial correlation (%s): full negative pairs intra=%d, cross=%d; "
+        "selected negative-converted edges intra=%d, cross=%d.",
+        negative_handling,
+        neg_intra_all,
+        neg_cross_all,
+        neg_intra_sel,
+        neg_cross_sel,
+    )
+
+    diag: dict[str, float | str] = {
         "T_obs": float(X.shape[0]),
-        "N": float(X.shape[1]),
+        "N": float(N),
         "lw_shrinkage": float(lw.shrinkage_),
         "num_edges": float(graph.num_edges),
+        "negative_handling": negative_handling,
+        "num_pos_pcorr_intra": float(pos_intra_all),
+        "num_pos_pcorr_cross": float(pos_cross_all),
+        "num_neg_pcorr_intra": float(neg_intra_all),
+        "num_neg_pcorr_cross": float(neg_cross_all),
+        "num_neg_selected_edges_intra": float(neg_intra_sel),
+        "num_neg_selected_edges_cross": float(neg_cross_sel),
     }
     return graph, diag

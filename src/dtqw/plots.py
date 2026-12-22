@@ -39,6 +39,24 @@ plt.rcParams.update(
 )
 
 
+def _log_space_band(mu: np.ndarray, sd: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Positive multiplicative error band on a log axis: ``mu * exp(±sd / mu)`` (no arbitrary floor)."""
+    safe_mu = np.maximum(np.asarray(mu, dtype=float), 1e-12)
+    rel = np.clip(np.asarray(sd, dtype=float) / safe_mu, 0.0, 2.5)
+    return safe_mu * np.exp(-rel), safe_mu * np.exp(rel)
+
+
+def _pooled_offdiag_vmax(matrices: Sequence[np.ndarray], pct: float = 99.0) -> float:
+    """Compute a pooled off-diagonal percentile ``vmax`` across side-by-side heatmaps."""
+    vals = []
+    for mat in matrices:
+        arr = np.asarray(mat, dtype=float)
+        off = arr[~np.eye(arr.shape[0], dtype=bool)]
+        vals.append(off)
+    pooled = np.concatenate(vals) if vals else np.array([1.0])
+    return max(float(np.percentile(pooled, pct)), 1e-6)
+
+
 def _ensure_parent(path: str | Path) -> Path:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -124,7 +142,7 @@ def plot_network_graph(
     )
 
     fig.tight_layout()
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -215,7 +233,7 @@ def plot_transition_heatmaps(
         fontweight="bold",
         y=1.04,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -245,7 +263,7 @@ def plot_fourier_raw_vs_normalized(
     cbar1 = fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04, extend="max")
     cbar1.set_label("$\\bar{P}(i \\to l)$")
 
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -322,7 +340,7 @@ def plot_eigenvalue_spectrum(
     axes[2].set_xticklabels(["$-\\pi$", "$-\\pi/2$", "$0$", "$\\pi/2$", "$\\pi$"])
     axes[2].legend(frameon=False)
 
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -362,7 +380,7 @@ def plot_convergence(
     ax.legend(frameon=False)
 
     fig.tight_layout()
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -411,10 +429,19 @@ def plot_port_ordering_sensitivity(
     ax.set_xticks([0.0])
     ax.set_xticklabels([f"Random\n(n={sweep.num_random_seeds})"])
     ax.set_xlim(-0.55, 0.55)
+    ax.set_ylim(0.0, max(float(np.max(off_ratios)) * 1.15, ens_ratio * 1.15))
     ax.set_ylabel("Off-diag contrast ratio (IntraOff / Inter)")
     ax.set_title("(a) Contrast Ratio Sensitivity", fontweight="bold", pad=8)
     ax.grid(True, axis="y", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=7.6, loc="lower right")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.3,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.15),
+        ncol=1,
+    )
 
     ax = axes[1]
     ax.boxplot(
@@ -440,11 +467,19 @@ def plot_port_ordering_sensitivity(
     ax.set_xticks([0.0])
     ax.set_xticklabels([f"Random\n(n={sweep.num_random_seeds})"])
     ax.set_xlim(-0.55, 0.55)
-    ax.set_ylim(min(0.88, float(np.min(accs)) - 0.02), 1.005)
+    ax.set_ylim(0.0, 1.05)
     ax.set_ylabel("Threshold accuracy Acc($q=1/D$)")
     ax.set_title("(b) Community Accuracy Sensitivity", fontweight="bold", pad=8)
     ax.grid(True, axis="y", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=7.6, loc="lower right")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.3,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.15),
+        ncol=1,
+    )
 
     ax = axes[2]
     im_mean = ax.imshow(
@@ -475,13 +510,7 @@ def plot_port_ordering_sensitivity(
     cbar_s = fig.colorbar(im_std, ax=ax, fraction=0.046, pad=0.04)
     cbar_s.set_label("Std across port seeds")
 
-    fig.suptitle(
-        f"Fourier DTQW Port-Ordering Sensitivity Sweep (N={graph.num_nodes}, D={graph.num_directed_edges}, {sweep.num_random_seeds} Random Seeds)",
-        fontsize=12.5,
-        fontweight="bold",
-        y=1.04,
-    )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -563,18 +592,18 @@ def plot_finance_heatmaps(
     for row_idx, (stage_lbl, by_name, graph) in enumerate(
         [("Stage 0: Raw Corr.", stage0_by_name, graph0), ("Stage 1: Market-Rem. + RMT", stage1_by_name, graph1)]
     ):
-        for col_idx, (prefix, title_base) in enumerate(col_specs):
+        row_items = [_find(by_name, prefix) for prefix, _ in col_specs]
+        row_vmax = _pooled_offdiag_vmax([r.matrix for r in row_items], pct=99.0)
+        im_last = None
+        for col_idx, ((prefix, title_base), row) in enumerate(zip(col_specs, row_items)):
             ax = axes[row_idx, col_idx]
-            row = _find(by_name, prefix)
             mat = row.matrix.copy()
-            off_vals = mat[~np.eye(mat.shape[0], dtype=bool)]
-            vmax = max(float(np.percentile(off_vals, 99.0)), 1e-6)
-            im = ax.imshow(
+            im_last = ax.imshow(
                 mat,
                 origin="upper",
                 cmap="viridis",
                 vmin=0.0,
-                vmax=vmax,
+                vmax=row_vmax,
                 interpolation="nearest",
                 aspect="equal",
             )
@@ -595,16 +624,18 @@ def plot_finance_heatmaps(
             )
             if col_idx == 0:
                 ax.set_ylabel(f"{stage_lbl}\nSector", fontweight="bold", fontsize=9.5)
-            cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
-            cbar.ax.tick_params(labelsize=7.2)
+        assert im_last is not None
+        cbar = fig.colorbar(im_last, ax=axes[row_idx, :], fraction=0.016, pad=0.015, extend="max")
+        cbar.set_label(f"Pooled scale (vmax={row_vmax:.4f})", fontsize=8.0)
+        cbar.ax.tick_params(labelsize=7.4)
 
     fig.suptitle(
-        "60 US Equities (6 GICS Sectors) — Sector-Ordered Transition Matrices $\\bar{P}(\\infty)$: Stage 0 vs. Stage 1",
-        fontsize=12.8,
+        "60 US Equities (6 GICS Sectors) — Sector-Ordered Transition Matrices $\\bar{P}(\\infty)$ (Pooled Row Color Scales)",
+        fontsize=12.6,
         fontweight="bold",
-        y=1.02,
+        y=1.03,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -668,7 +699,7 @@ def plot_phase_grover_sweep(
         fontweight="bold",
         y=1.04,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -710,9 +741,11 @@ def plot_finance_benchmark_bars(
 
         ax.set_yticks(y)
         if idx == 0:
-            ax.set_yticklabels(labels, fontsize=8.6)
+            ax.set_yticklabels(labels, fontsize=8.4)
         ax.invert_yaxis()
-        ax.set_xlim(0.0, 1.12)
+        min_v = min(0.0, min(ari_s + nmi_s + ari_l))
+        ax.set_xlim(min_v - 0.03 if min_v < 0.0 else 0.0, 1.12)
+        ax.axvline(0.0, color="#64748b", lw=0.8)
         ax.set_xlabel("Score")
         ax.set_title(stage_name, fontweight="bold", pad=8)
         ax.grid(True, axis="x", ls=":", color="#e2e8f0")
@@ -736,7 +769,7 @@ def plot_finance_benchmark_bars(
         fontweight="bold",
         y=1.04,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -771,8 +804,11 @@ def plot_snr_phase_transition(
         for idx, (name, (mean_arr, std_arr)) in enumerate(stats.items()):
             color, marker, ls = palette[idx % len(palette)]
             ax.plot(x, mean_arr, marker=marker, ls=ls, color=color, lw=2.0, ms=5.5, label=name)
-            low = np.maximum(mean_arr - std_arr, 0.5) if panel_idx == 1 else np.clip(mean_arr - std_arr, 0.0, 1.0)
-            high = mean_arr + std_arr if panel_idx == 1 else np.clip(mean_arr + std_arr, 0.0, 1.0)
+            if panel_idx == 1:
+                low, high = _log_space_band(mean_arr, std_arr)
+            else:
+                low = np.clip(mean_arr - std_arr, 0.0, 1.0)
+                high = np.clip(mean_arr + std_arr, 0.0, 1.0)
             ax.fill_between(x, low, high, color=color, alpha=0.14)
         ax.set_xscale("log")
         ax.set_xticks(x)
@@ -780,12 +816,20 @@ def plot_snr_phase_transition(
         ax.set_xlabel("Observation ratio $T_{\\mathrm{obs}} / N$ (higher = higher SNR)")
         ax.set_ylabel(ylabel)
         if panel_idx == 0:
-            ax.set_ylim(-0.02, 1.05)
+            ax.set_ylim(-0.02, 1.06)
         else:
             ax.set_yscale("log")
         ax.set_title(title, fontweight="bold")
         ax.grid(True, which="both", ls=":", color="#e2e8f0")
-        ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=8.2, loc="lower right" if panel_idx == 0 else "upper left")
+        ax.legend(
+            frameon=True,
+            facecolor="white",
+            framealpha=0.95,
+            fontsize=8.0,
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.16),
+            ncol=2,
+        )
 
     fig.suptitle(
         "Synthetic Multi-Factor SNR Phase Transition ($N=48$, 4 Sectors, $\\beta_m=0.6$, $\\beta_s=0.5$, Stage 1 RMT)",
@@ -793,7 +837,7 @@ def plot_snr_phase_transition(
         fontweight="bold",
         y=1.03,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -845,10 +889,10 @@ def plot_self_loop_alpha_sweep(
     ax.set_xticklabels(x_labels)
     ax.set_xlabel("Lazy self-loop weight $\\alpha$ ($w_{ii} = \\alpha s_i$)")
     ax.set_ylabel("Adjusted Rand Index (ARI)")
-    ax.set_ylim(0.25, 1.08)
+    ax.set_ylim(0.0, 1.08)
     ax.set_title("(a) Sector Recovery & #Louv vs. $\\alpha$", fontweight="bold")
     ax.grid(True, ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.4, loc="lower left")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.95, fontsize=7.3, loc="lower left")
 
     # Panel (b): Off-diagonal Block Contrast vs. alpha
     ax = axes[1]
@@ -868,9 +912,10 @@ def plot_self_loop_alpha_sweep(
     ax.set_xticklabels(x_labels)
     ax.set_xlabel("Lazy self-loop weight $\\alpha$")
     ax.set_ylabel("Off-diagonal Block Contrast (IntraOff / Inter)")
+    ax.set_ylim(0.0, None)
     ax.set_title("(b) Community Block Contrast vs. $\\alpha$", fontweight="bold")
     ax.grid(True, ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.8)
+    ax.legend(frameon=True, facecolor="white", framealpha=0.95, fontsize=7.6, loc="upper right")
 
     # Panel (c): Self-Localization (Diag/IntraOff) and mean diagonal mass
     ax = axes[2]
@@ -893,7 +938,17 @@ def plot_self_loop_alpha_sweep(
 
     lines = l1 + l2 + l3 + l4
     labels = [ln.get_label() for ln in lines]
-    ax.legend(lines, labels, frameon=True, facecolor="white", framealpha=0.92, fontsize=7.4, loc="center right")
+    ax.legend(
+        lines,
+        labels,
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.3,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+    )
     ax.set_title("(c) Self-Localization & Diagonal Mass vs. $\\alpha$", fontweight="bold")
 
     fig.suptitle(
@@ -902,7 +957,7 @@ def plot_self_loop_alpha_sweep(
         fontweight="bold",
         y=1.04,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -913,12 +968,13 @@ def plot_multiscale_rw_vs_dtqw(
     baselines: Mapping[str, Mapping[str, tuple[float, float]]],
     output_path: str | Path,
     weighted: bool = True,
+    num_seeds: int = 100,
 ) -> Path:
     """Plot 3-panel multiscale [5, 15, 40] benchmark: Classical RW vs T against DTQW & Direct baselines."""
     out = _ensure_parent(output_path)
     T_arr = np.asarray(T_values, dtype=float)
 
-    fig, axes = plt.subplots(1, 3, figsize=(18.4, 5.2), constrained_layout=True)
+    fig, axes = plt.subplots(1, 3, figsize=(18.8, 5.8), constrained_layout=True)
 
     # Panel (a): Global Spectral ARI & Louvain ARI vs T
     ax = axes[0]
@@ -933,6 +989,7 @@ def plot_multiscale_rw_vs_dtqw(
         ("Weighted Grover (a=0)", "#c53030", "-", "ari_spectral", "W. Grover Spec"),
         ("Lazy Grover (a=0.5)", "#ea580c", "-.", "ari_spectral", "Lazy Grover (0.5) Spec"),
         ("Fourier (weight_desc)", "#7c3aed", ":", "ari_spectral", "Fourier Spec"),
+        ("Reg. Spectral (tau=mean_s)", "#0284c7", "--", "ari_spectral", "Reg. Spectral"),
         ("Direct on W", "#334155", (0, (3, 1, 1, 1)), "ari_spectral", "Direct W Spec"),
     ]
     for key, col, ls, metric, lbl in ref_spec_a:
@@ -944,27 +1001,48 @@ def plot_multiscale_rw_vs_dtqw(
     ax.set_xticklabels([str(int(t)) for t in T_arr], fontsize=7.8)
     ax.set_xlabel("Classical RW stopping time $T$")
     ax.set_ylabel("Adjusted Rand Index (ARI)")
-    ax.set_ylim(-0.02, 1.06)
+    ax.set_ylim(0.0, 1.06)
     ax.set_title("(a) Global Spectral & Louvain ARI vs. $T$", fontweight="bold")
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.2, loc="lower left")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.2,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+    )
 
     # Panel (b): Per-community Spectral F1 (n=5, n=15, n=40) + Worst-Community F1 vs T
+    # Offset overlapping f1_small (+0.008) vs worst_f1 (-0.008, open diamond) so both remain visible
     ax = axes[1]
-    for key, col, marker, ls, lbl in [
-        ("f1_small", "#e11d48", "o", "-", "CRW F1: Small (n=5)"),
-        ("f1_medium", "#d97706", "s", "--", "CRW F1: Medium (n=15)"),
-        ("f1_large", "#2563eb", "^", "-.", "CRW F1: Large (n=40)"),
-        ("worst_f1", "#0f172a", "D", "-", "CRW Worst-Comm F1"),
+    for key, col, marker, ls, lbl, y_off, mfc in [
+        ("f1_small", "#e11d48", "o", "-", "CRW F1: Small (n=5)", 0.008, "#e11d48"),
+        ("f1_medium", "#d97706", "s", "--", "CRW F1: Medium (n=15)", 0.0, "#d97706"),
+        ("f1_large", "#2563eb", "^", "-.", "CRW F1: Large (n=40)", 0.0, "#2563eb"),
+        ("worst_f1", "#0f172a", "D", "--", "CRW Worst-Comm F1", -0.008, "white"),
     ]:
         mu, sd = crw_curves[key]
-        ax.plot(T_arr, mu, marker=marker, ls=ls, color=col, lw=1.9 if key == "worst_f1" else 1.6, ms=4.6, label=lbl)
-        ax.fill_between(T_arr, np.clip(mu - sd, 0, 1), np.clip(mu + sd, 0, 1), color=col, alpha=0.10)
+        ax.plot(
+            T_arr,
+            np.clip(mu + y_off, 0.0, 1.0),
+            marker=marker,
+            markerfacecolor=mfc,
+            ls=ls,
+            color=col,
+            lw=1.9 if key == "worst_f1" else 1.6,
+            ms=4.8,
+            zorder=4 if key == "worst_f1" else 3,
+            label=lbl,
+        )
+        ax.fill_between(T_arr, np.clip(mu - sd, 0, 1), np.clip(mu + sd, 0, 1), color=col, alpha=0.09)
 
     for key, col, ls, lbl in [
         ("Weighted Grover (a=0)", "#c53030", ":", "W. Grover Worst-F1"),
         ("Fourier (weight_desc)", "#7c3aed", ":", "Fourier Worst-F1"),
-        ("Direct on W", "#475569", "--", "Direct W Worst-F1"),
+        ("Reg. Spectral (tau=mean_s)", "#0284c7", "--", "Reg. Spectral Worst-F1"),
+        ("Direct on W", "#475569", "-.", "Direct W Worst-F1"),
     ]:
         if key in baselines:
             val, _ = baselines[key]["worst_f1"]
@@ -975,23 +1053,30 @@ def plot_multiscale_rw_vs_dtqw(
     ax.set_xticklabels([str(int(t)) for t in T_arr], fontsize=7.8)
     ax.set_xlabel("Classical RW stopping time $T$")
     ax.set_ylabel("Spectral F1 Score (Hungarian-matched)")
-    ax.set_ylim(-0.02, 1.06)
+    ax.set_ylim(0.0, 1.06)
     ax.set_title("(b) Per-Community & Worst-Community F1 vs. $T$", fontweight="bold")
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.0, loc="lower left")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.0,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+    )
 
-    # Panel (c): Per-community Block Contrast (n=5 vs n=40) vs T (T >= 2; T=1 is identity with 0 off-diag)
+    # Panel (c): Per-community Block Contrast (n=5 vs n=40) vs T with proper log-space error bands
     ax = axes[2]
-    mask_c = T_arr >= 2
-    T_c = T_arr[mask_c]
+    T_c = T_arr
     for key, col, marker, ls, lbl in [
         ("contrast_small", "#e11d48", "o", "-", "CRW Contrast: Small (n=5)"),
         ("contrast_large", "#2563eb", "^", "-", "CRW Contrast: Large (n=40)"),
     ]:
         mu, sd = crw_curves[key]
-        mu_c, sd_c = mu[mask_c], sd[mask_c]
-        ax.plot(T_c, mu_c, marker=marker, ls=ls, color=col, lw=2.0, ms=5.0, label=lbl)
-        ax.fill_between(T_c, np.maximum(mu_c - sd_c, 0.3), mu_c + sd_c, color=col, alpha=0.14)
+        lo_band, hi_band = _log_space_band(mu, sd)
+        ax.plot(T_c, mu, marker=marker, ls=ls, color=col, lw=2.0, ms=5.0, label=lbl)
+        ax.fill_between(T_c, lo_band, hi_band, color=col, alpha=0.14)
 
     for key, col, ls, metric, lbl in [
         ("Weighted Grover (a=0)", "#c53030", "--", "contrast_small", "W. Grover n=5"),
@@ -1011,16 +1096,24 @@ def plot_multiscale_rw_vs_dtqw(
     ax.set_ylabel("Off-diagonal Block Contrast (log scale)")
     ax.set_title("(c) Mixing-Time Separation: Small (n=5) vs. Large (n=40)", fontweight="bold")
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.1, loc="upper right")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.1,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+    )
 
     mode_str = "Weighted" if weighted else "Unweighted"
     fig.suptitle(
-        f"Multiscale Benchmark [5, 15, 40] ({mode_str}, 15 Seeds): Time-Scale-Invariant DTQW $\\bar{{P}}(\\infty)$ vs. Classical RW(T)",
+        f"Multiscale Benchmark [5, 15, 40] ({mode_str}, {num_seeds} Seeds): Time-Scale-Invariant DTQW $\\bar{{P}}(\\infty)$ vs. Classical RW($T$)",
         fontsize=12.4,
         fontweight="bold",
-        y=1.04,
+        y=1.03,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -1030,27 +1123,27 @@ def plot_multiscale_heatmaps(
     graph: CommunityGraph,
     output_path: str | Path,
 ) -> Path:
-    """Plot side-by-side ordered transition heatmaps on the multiscale [5, 15, 40] graph."""
+    """Plot side-by-side ordered transition heatmaps on the multiscale [5, 15, 40] graph (pooled vmax)."""
     out = _ensure_parent(output_path)
     n_panels = len(matrices)
-    fig, axes = plt.subplots(1, n_panels, figsize=(4.5 * n_panels + 0.6, 4.6), constrained_layout=True)
+    fig, axes = plt.subplots(1, n_panels, figsize=(4.5 * n_panels + 0.8, 4.7), constrained_layout=True)
     if n_panels == 1:
         axes = [axes]
 
     boundaries = [4.5, 19.5]
     centers = [2.0, 12.0, 39.5]
     labels = ["Small\n(n=5)", "Medium\n(n=15)", "Large\n(n=40)"]
+    pooled_vmax = _pooled_offdiag_vmax([m for _, m in matrices], pct=99.0)
 
+    im_last = None
     for idx, (title, mat) in enumerate(matrices):
         ax = axes[idx]
-        off_vals = mat[~np.eye(mat.shape[0], dtype=bool)]
-        vmax = max(float(np.percentile(off_vals, 99.0)), 1e-6)
-        im = ax.imshow(
+        im_last = ax.imshow(
             mat,
             origin="upper",
             cmap="viridis",
             vmin=0.0,
-            vmax=vmax,
+            vmax=pooled_vmax,
             interpolation="nearest",
             aspect="equal",
         )
@@ -1071,16 +1164,19 @@ def plot_multiscale_heatmaps(
             spine.set_visible(True)
             spine.set_color("#cbd5e1")
             spine.set_linewidth(0.8)
-        cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
-        cbar.ax.tick_params(labelsize=7.2)
+
+    assert im_last is not None
+    cbar = fig.colorbar(im_last, ax=axes, fraction=0.018, pad=0.018, extend="max")
+    cbar.set_label(f"Pooled $\\bar{{P}}$ scale (vmax={pooled_vmax:.4f})", fontsize=8.5)
+    cbar.ax.tick_params(labelsize=7.5)
 
     fig.suptitle(
-        "Multiscale [5, 15, 40] Network (Representative Seed) — Ordered Transition Probabilities $\\bar{P}$",
+        "Multiscale [5, 15, 40] Network (Representative Seed) — Ordered Transition Probabilities $\\bar{P}$ (Pooled Scale)",
         fontsize=12.4,
         fontweight="bold",
         y=1.04,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -1091,7 +1187,7 @@ def _annotate_13f_group_axes(
     show_ylabel: bool = True,
     show_xlabel: bool = True,
 ) -> None:
-    """Draw crowd-group dividers and centered short group labels on a Stock-Stock 13F heatmap."""
+    """Draw group dividers and centered short group labels on a Stock-Stock 13F heatmap."""
     N = graph.num_nodes
     comm = graph.node_to_community
     boundaries = [idx - 0.5 for idx in range(1, N) if comm[idx] != comm[idx - 1]]
@@ -1106,6 +1202,11 @@ def _annotate_13f_group_axes(
         "Biotech_Clique": "Biotech",
         "Tech_Growth_Clique": "Tech/\nTiger",
         "Value_Activist_Clique": "Value/\nActiv.",
+        "Other_Sectors": "Other\nSectors",
+        "Biotechnology": "Biotech\n(GICS)",
+        "Information_Technology": "Info.\nTech",
+        "Financials": "Finan-\ncials",
+        "Non_Biotech": "Non-\nBiotech",
     }
     for cid, nodes in sorted(graph.communities.items()):
         if not nodes:
@@ -1142,23 +1243,23 @@ def plot_sec13f_stock_heatmaps(
     graph1: CommunityGraph,
     output_path: str | Path,
 ) -> Path:
-    """Plot 2x4 Stock-Stock 13F heatmaps: Stage 0 (Raw) vs. Stage 1 (TF-IDF)."""
+    """Plot 2x4 Stock-Stock 13F heatmaps: Stage 0 (Raw) vs. Stage 1 (Manager-IDF, pooled row vmax)."""
     out = _ensure_parent(output_path)
     fig, axes = plt.subplots(2, 4, figsize=(18.4, 8.8), constrained_layout=True)
 
     for row_idx, (stage_lbl, panels, graph) in enumerate(
-        [("Stage 0: Raw Co-Own.", stage0_panels, graph0), ("Stage 1: TF-IDF (gamma=2)", stage1_panels, graph1)]
+        [("Stage 0: Raw Co-Own.", stage0_panels, graph0), ("Stage 1: Manager-IDF (gamma=2)", stage1_panels, graph1)]
     ):
+        row_vmax = _pooled_offdiag_vmax([m for _, m in panels], pct=99.0)
+        im_last = None
         for col_idx, (title, mat) in enumerate(panels):
             ax = axes[row_idx, col_idx]
-            off_vals = mat[~np.eye(mat.shape[0], dtype=bool)]
-            vmax = max(float(np.percentile(off_vals, 99.0)), 1e-6)
-            im = ax.imshow(
+            im_last = ax.imshow(
                 mat,
                 origin="upper",
                 cmap="viridis",
                 vmin=0.0,
-                vmax=vmax,
+                vmax=row_vmax,
                 interpolation="nearest",
                 aspect="equal",
             )
@@ -1170,17 +1271,19 @@ def plot_sec13f_stock_heatmaps(
                 show_xlabel=(row_idx == 1),
             )
             if col_idx == 0:
-                ax.set_ylabel(f"{stage_lbl}\nCrowd Group", fontweight="bold", fontsize=9.4)
-            cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
-            cbar.ax.tick_params(labelsize=7.2)
+                ax.set_ylabel(f"{stage_lbl}\nExternal GICS Group", fontweight="bold", fontsize=9.2)
+        assert im_last is not None
+        cbar = fig.colorbar(im_last, ax=axes[row_idx, :], fraction=0.016, pad=0.015, extend="max")
+        cbar.set_label(f"Pooled scale (vmax={row_vmax:.4f})", fontsize=8.0)
+        cbar.ax.tick_params(labelsize=7.4)
 
     fig.suptitle(
-        "SEC Form 13F Stock-Stock Co-Ownership Network — Stage 0 (Raw) vs. Stage 1 (TF-IDF)",
-        fontsize=12.8,
+        "SEC Form 13F Stock-Stock Co-Ownership Network (Aligned Single Quarter, External GICS) — Raw vs. Manager-IDF",
+        fontsize=12.4,
         fontweight="bold",
-        y=1.02,
+        y=1.03,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -1190,20 +1293,28 @@ def plot_sec13f_multiscale_rw_vs_dtqw(
     crw_series: Mapping[str, np.ndarray],
     baselines: Mapping[str, Mapping[str, float]],
     output_path: str | Path,
+    group_names: Mapping[int, str] | None = None,
 ) -> Path:
     """Plot Stock-Stock Stage 1 Per-Group F1, Worst-F1, and Global Metrics vs. Classical RW time T."""
     out = _ensure_parent(output_path)
     T_arr = np.asarray(T_values, dtype=float)
 
-    fig, axes = plt.subplots(1, 2, figsize=(15.4, 5.2), constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(15.6, 5.6), constrained_layout=True)
 
     # Panel (a): Per-Group F1 + Worst-Community F1 vs T
     ax = axes[0]
+    default_names = {
+        0: "Other Sectors",
+        1: "Biotechnology (GICS)",
+        2: "Info. Technology",
+        3: "Financials",
+    }
+    gmap = default_names if group_names is None else {int(k): str(v).replace("_", " ") for k, v in group_names.items()}
     group_specs = [
-        ("f1_0", "#2563eb", "o", "-", "CRW F1: Index Core"),
-        ("f1_1", "#0d9488", "s", "--", "CRW F1: Biotech Clique"),
-        ("f1_2", "#7c3aed", "^", "-.", "CRW F1: Tech/Tiger Clique"),
-        ("f1_3", "#d97706", "v", ":", "CRW F1: Value/Activist"),
+        ("f1_0", "#2563eb", "o", "-", f"CRW F1: {gmap.get(0, 'G0')}"),
+        ("f1_1", "#0d9488", "s", "--", f"CRW F1: {gmap.get(1, 'G1')}"),
+        ("f1_2", "#7c3aed", "^", "-.", f"CRW F1: {gmap.get(2, 'G2')}"),
+        ("f1_3", "#d97706", "v", ":", f"CRW F1: {gmap.get(3, 'G3')}"),
         ("worst_f1", "#0f172a", "D", "-", "CRW Worst-Group F1"),
     ]
     for key, col, marker, ls, lbl in group_specs:
@@ -1223,10 +1334,11 @@ def plot_sec13f_multiscale_rw_vs_dtqw(
         ("Weighted Grover (a=0)", "#c53030", "-", "W. Grover Worst-F1"),
         ("Lazy Grover (a=0.5)", "#ea580c", "--", "Lazy Grover (0.5) Worst-F1"),
         ("Fourier (weight_desc)", "#9333ea", ":", "Fourier Worst-F1"),
+        ("Reg. Spectral (tau=mean_s)", "#0284c7", "--", "Reg. Spectral Worst-F1"),
         ("Direct on W", "#475569", "-.", "Direct W Worst-F1"),
     ]:
         if key in baselines:
-            val = baselines[key]["worst_f1"]
+            val = float(baselines[key]["worst_f1"])
             ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
 
     ax.set_xscale("log")
@@ -1234,10 +1346,18 @@ def plot_sec13f_multiscale_rw_vs_dtqw(
     ax.set_xticklabels([str(int(t)) for t in T_arr])
     ax.set_xlabel("Classical RW stopping time $T$")
     ax.set_ylabel("Spectral F1 Score (Hungarian-matched)")
-    ax.set_ylim(-0.03, 1.06)
-    ax.set_title("(a) Per-Group & Worst-Group F1 vs. Classical RW Time $T$", fontweight="bold")
+    ax.set_ylim(0.0, 1.06)
+    ax.set_title("(a) External GICS Per-Group & Worst-Group F1 vs. CRW $T$", fontweight="bold")
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.3, loc="lower left", ncol=2)
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.2,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+    )
 
     # Panel (b): Global Spectral ARI, Macro F1, and Louvain ARI vs T
     ax = axes[1]
@@ -1249,10 +1369,11 @@ def plot_sec13f_multiscale_rw_vs_dtqw(
         ("Weighted Grover (a=0)", "#c53030", "-", "W. Grover MacroF1"),
         ("Lazy Grover (a=0.5)", "#ea580c", "--", "Lazy Grover (0.5) MacroF1"),
         ("Fourier (weight_desc)", "#7c3aed", ":", "Fourier MacroF1"),
+        ("Reg. Spectral (tau=mean_s)", "#0284c7", "--", "Reg. Spectral MacroF1"),
         ("Direct on W", "#334155", "-.", "Direct W MacroF1"),
     ]:
         if key in baselines:
-            val = baselines[key]["macro_f1"]
+            val = float(baselines[key]["macro_f1"])
             ax.axhline(val, color=col, ls=ls, lw=1.6, label=f"{lbl} ({val:.2f})")
 
     ax.set_xscale("log")
@@ -1260,18 +1381,26 @@ def plot_sec13f_multiscale_rw_vs_dtqw(
     ax.set_xticklabels([str(int(t)) for t in T_arr])
     ax.set_xlabel("Classical RW stopping time $T$")
     ax.set_ylabel("Score")
-    ax.set_ylim(-0.03, 1.06)
-    ax.set_title("(b) Global ARI & Macro-F1 vs. Classical RW Time $T$", fontweight="bold")
+    ax.set_ylim(0.0, 1.06)
+    ax.set_title("(b) Global ARI & Macro-F1 vs. CRW $T$", fontweight="bold")
     ax.grid(True, which="both", ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=7.6, loc="center right")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.4,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+    )
 
     fig.suptitle(
-        "SEC Form 13F Stock-Stock (Stage 1 TF-IDF) — Multiscale Crowded-Trade Recovery: DTQW $\\bar{P}(\\infty)$ vs. CRW($T$)",
+        "SEC Form 13F Stock-Stock (Stage 1 Manager-IDF, External GICS) — DTQW $\\bar{P}(\\infty)$ vs. CRW($T$)",
         fontsize=12.0,
         fontweight="bold",
         y=1.03,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out
 
@@ -1284,7 +1413,7 @@ def plot_sec13f_manager_benchmark(
 ) -> Path:
     """Plot Manager-Manager Weighted Grover heatmap alongside ARI/MacroF1 benchmark bars."""
     out = _ensure_parent(output_path)
-    fig, axes = plt.subplots(1, 2, figsize=(15.4, 6.4), constrained_layout=True, gridspec_kw={"width_ratios": [1.15, 1.0]})
+    fig, axes = plt.subplots(1, 2, figsize=(15.6, 6.4), constrained_layout=True, gridspec_kw={"width_ratios": [1.15, 1.0]})
 
     # Panel (a): Manager-Manager Weighted Grover P_bar(inf) heatmap
     ax = axes[0]
@@ -1312,7 +1441,7 @@ def plot_sec13f_manager_benchmark(
     ax.set_xticklabels(names, rotation=55, ha="right", fontsize=7.2)
     ax.set_yticks(ticks)
     ax.set_yticklabels(names, fontsize=7.4)
-    ax.set_title("(a) Manager-Manager Weighted Grover $\\bar{P}(\\infty)$ (TF-IDF)", fontweight="bold", pad=8)
+    ax.set_title("(a) Manager-Manager Weighted Grover $\\bar{P}(\\infty)$ (IDF-Cosine)", fontweight="bold", pad=8)
     for spine in ax.spines.values():
         spine.set_visible(True)
         spine.set_color("#cbd5e1")
@@ -1320,15 +1449,15 @@ def plot_sec13f_manager_benchmark(
     cbar = fig.colorbar(im, ax=ax, fraction=0.044, pad=0.03, extend="max")
     cbar.set_label("$\\bar{P}(i \\to l)$")
 
-    # Panel (b): Side-by-side ARI, Macro-F1, and Louvain ARI bar chart
+    # Panel (b): Side-by-side ARI, Macro-F1, and Louvain ARI bar chart (strictly starting at 0.0)
     ax = axes[1]
     labels = [name for name, _ in model_rows]
     y = np.arange(len(labels))
     h = 0.25
 
-    ari_s = [m["ari_spectral"] for _, m in model_rows]
-    mac_f1 = [m["macro_f1"] for _, m in model_rows]
-    ari_l = [m["ari_louvain"] for _, m in model_rows]
+    ari_s = [float(m["ari_spectral"]) for _, m in model_rows]
+    mac_f1 = [float(m["macro_f1"]) for _, m in model_rows]
+    ari_l = [float(m["ari_louvain"]) for _, m in model_rows]
 
     ax.barh(y - h, ari_s, height=h, color="#2b6cb0", label="Spectral ARI (K=5)")
     ax.barh(y, mac_f1, height=h, color="#0d9488", label="Spectral Macro-F1")
@@ -1343,14 +1472,22 @@ def plot_sec13f_manager_benchmark(
     ax.grid(True, axis="x", ls=":", color="#e2e8f0")
     for yi, val in zip(y - h, ari_s):
         ax.text(min(val + 0.015, 1.04), yi, f"{val:.2f}", va="center", fontsize=7.4, color="#1e3a8a")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.92, fontsize=8.0, loc="lower right")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=8.0,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.14),
+        ncol=3,
+    )
 
     fig.suptitle(
-        "SEC Form 13F Institutional Manager-Manager Portfolio Overlap Benchmark (5 Archetypes)",
+        f"SEC Form 13F Institutional Manager-Manager Portfolio Overlap Benchmark ({N} Aligned Filers, 5 Archetypes)",
         fontsize=12.4,
         fontweight="bold",
         y=1.03,
     )
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     return out

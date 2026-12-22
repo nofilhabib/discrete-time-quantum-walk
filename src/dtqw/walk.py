@@ -9,6 +9,7 @@ matrix) and circular eigenvalue clustering.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from typing import Callable, Literal
 
 import numpy as np
@@ -17,7 +18,11 @@ from scipy.linalg import schur
 from dtqw.graph import CommunityGraph
 from dtqw.operators import HilbertSpace
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_DEG_TOL: float = 1e-11
+PROB_ROW_SUM_TOL: float = 1e-9
+PROB_MIN_ENTRY_TOL: float = 1e-9
 
 CoinInitScheme = Literal[
     "incoherent_ports",
@@ -26,6 +31,7 @@ CoinInitScheme = Literal[
     "weighted_superposition",
 ]
 NormalizationScheme = Literal["target_degree", "none", "symmetric_degree", "row_stochastic"]
+ColumnScaleMode = Literal["auto", "degree", "strength"]
 CustomInitFn = Callable[[int, HilbertSpace, CommunityGraph | None], np.ndarray]
 
 
@@ -48,6 +54,161 @@ class UnitarySpectrum:
     eigenvectors: np.ndarray
     clusters: tuple[np.ndarray, ...]
     deg_tol: float
+    min_inter_cluster_phase_gap: float = float("inf")
+
+
+def circular_phase_distance(phase_a: float, phase_b: float) -> float:
+    """Shortest angular distance on S^1 between two eigenphases in radians (in [0, pi])."""
+    diff = abs(float(phase_a) - float(phase_b)) % (2.0 * np.pi)
+    return float(min(diff, 2.0 * np.pi - diff))
+
+
+def cluster_eigenphases_linear(
+    phases: np.ndarray,
+    deg_tol: float = DEFAULT_DEG_TOL,
+    indices: np.ndarray | None = None,
+) -> tuple[tuple[np.ndarray, ...], float]:
+    """Cluster 1D eigenphases with a strict diameter cap ``< deg_tol`` (no single-linkage chaining).
+
+    Args:
+        phases: 1D array of real eigenphases (radians).
+        deg_tol: Maximum allowed cluster diameter (complete-linkage threshold in radians).
+        indices: Optional original index labels corresponding to ``phases``; defaults to
+            ``0..len(phases)-1``.
+
+    Returns:
+        ``(clusters, min_inter_cluster_phase_gap)`` where each cluster is an ``int`` array
+        of original indices and ``min_inter_cluster_phase_gap`` is the minimum phase gap
+        between consecutive distinct clusters (``inf`` if <= 1 cluster).
+    """
+    if deg_tol <= 0.0:
+        raise ValueError(f"deg_tol must be > 0, got {deg_tol}.")
+    ph = np.asarray(phases, dtype=float)
+    n = len(ph)
+    if n == 0:
+        return (), float("inf")
+
+    idx_map = np.arange(n, dtype=int) if indices is None else np.asarray(indices, dtype=int)
+    order = np.argsort(ph)
+    s_ph = ph[order]
+    s_idx = idx_map[order]
+
+    clusters_list: list[list[int]] = [[int(s_idx[0])]]
+    cluster_bounds: list[tuple[float, float]] = [(float(s_ph[0]), float(s_ph[0]))]
+    cluster_start_ph = float(s_ph[0])
+    chaining_splits = 0
+
+    for k in range(1, n):
+        adj_gap = float(s_ph[k] - s_ph[k - 1])
+        diam = float(s_ph[k] - cluster_start_ph)
+        if adj_gap < deg_tol and diam < deg_tol:
+            clusters_list[-1].append(int(s_idx[k]))
+            cluster_bounds[-1] = (cluster_start_ph, float(s_ph[k]))
+        else:
+            if adj_gap < deg_tol and diam >= deg_tol:
+                chaining_splits += 1
+            clusters_list.append([int(s_idx[k])])
+            cluster_start_ph = float(s_ph[k])
+            cluster_bounds.append((cluster_start_ph, cluster_start_ph))
+
+    if chaining_splits > 0:
+        logger.warning(
+            "Prevented eigenphase single-linkage chaining (%d diameter-cap split(s) at deg_tol=%.2e).",
+            chaining_splits,
+            deg_tol,
+        )
+
+    if len(cluster_bounds) <= 1:
+        min_gap = float("inf")
+    else:
+        min_gap = min(
+            cluster_bounds[c + 1][0] - cluster_bounds[c][1]
+            for c in range(len(cluster_bounds) - 1)
+        )
+
+    logger.debug(
+        "Linear eigenphase clustering: %d clusters from %d modes (deg_tol=%.2e, min_inter_cluster_phase_gap=%.3e).",
+        len(clusters_list),
+        n,
+        deg_tol,
+        min_gap,
+    )
+    if np.isfinite(min_gap) and min_gap < 100.0 * deg_tol:
+        logger.warning(
+            "Tight inter-cluster eigenphase gap %.3e (within 100x of deg_tol=%.2e).",
+            min_gap,
+            deg_tol,
+        )
+
+    return tuple(np.array(c, dtype=int) for c in clusters_list), float(min_gap)
+
+
+def cluster_eigenphases_circular(
+    sorted_phases: np.ndarray,
+    deg_tol: float = DEFAULT_DEG_TOL,
+) -> tuple[tuple[np.ndarray, ...], float]:
+    """Cluster sorted eigenphases on ``(-pi, pi]`` with diameter cap ``< deg_tol`` across ``±pi``.
+
+    Unwraps the unit circle at the largest circular gap so clusters straddling the
+    ``-pi / +pi`` branch cut (e.g., eigenvalue ``-1``) are merged seamlessly while
+    strictly enforcing a maximum cluster phase diameter ``< deg_tol``.
+    """
+    if deg_tol <= 0.0:
+        raise ValueError(f"deg_tol must be > 0, got {deg_tol}.")
+    ph = np.asarray(sorted_phases, dtype=float)
+    dim = len(ph)
+    if dim == 0:
+        return (), float("inf")
+    if dim == 1:
+        return (np.array([0], dtype=int),), float("inf")
+
+    gaps = np.empty(dim, dtype=float)
+    gaps[0] = float((ph[0] + 2.0 * np.pi) - ph[-1])
+    gaps[1:] = ph[1:] - ph[:-1]
+    cut = int(np.argmax(gaps))
+
+    ring_idx = np.concatenate([np.arange(cut, dim, dtype=int), np.arange(0, cut, dtype=int)])
+    u_phases = np.concatenate([ph[cut:], ph[:cut] + 2.0 * np.pi])
+
+    clusters, lin_min_gap = cluster_eigenphases_linear(u_phases, deg_tol=deg_tol, indices=ring_idx)
+
+    if len(clusters) <= 1:
+        min_gap = float("inf")
+    else:
+        wrap_gap = float((u_phases[0] + 2.0 * np.pi) - u_phases[-1])
+        min_gap = float(min(lin_min_gap, wrap_gap))
+
+    logger.debug(
+        "Circular eigenphase clustering: %d clusters from %d modes (deg_tol=%.2e, min_inter_cluster_phase_gap=%.3e).",
+        len(clusters),
+        dim,
+        deg_tol,
+        min_gap,
+    )
+    return clusters, min_gap
+
+
+def _validate_raw_transition_matrix(
+    P_raw: np.ndarray,
+    context: str = "",
+    row_sum_tol: float = PROB_ROW_SUM_TOL,
+    min_entry_tol: float = PROB_MIN_ENTRY_TOL,
+) -> None:
+    """Assert raw transition probabilities conserve mass and have no non-trivial negative entries."""
+    prefix = f"[{context}] " if context else ""
+    if not np.all(np.isfinite(P_raw)):
+        raise RuntimeError(f"{prefix}Transition matrix contains non-finite entries.")
+    min_entry = float(np.min(P_raw))
+    if min_entry < -min_entry_tol:
+        raise RuntimeError(
+            f"{prefix}Transition matrix has negative entry {min_entry:.3e} < -{min_entry_tol:.1e}."
+        )
+    row_sums = P_raw.sum(axis=1)
+    max_row_err = float(np.max(np.abs(row_sums - 1.0)))
+    if max_row_err > row_sum_tol:
+        raise RuntimeError(
+            f"{prefix}Transition matrix row sums deviate from 1.0 by {max_row_err:.3e} > {row_sum_tol:.1e}."
+        )
 
 
 def spectral_decomposition_unitary(
@@ -61,8 +222,9 @@ def spectral_decomposition_unitary(
     unitary to machine precision even inside high-multiplicity degenerate eigenspaces
     (e.g., Grover walk eigenvalues at +/-1).
 
-    Eigenvalues are grouped into degenerate eigenspaces if consecutive eigenvalues in
-    circular phase order have chordal distance ``|lambda_a - lambda_b| < deg_tol``.
+    Eigenvalues are grouped into degenerate eigenspaces on circular eigenphase angle
+    ``theta_mu = angle(lambda_mu)`` using complete-linkage / diameter-capped clustering
+    (maximum cluster phase diameter ``< deg_tol``) across the ``-pi / +pi`` branch cut.
     """
     T_mat, Q = schur(U, output="complex")
     off_diag_norm = float(np.linalg.norm(T_mat - np.diag(np.diag(T_mat)), ord="fro"))
@@ -78,26 +240,14 @@ def spectral_decomposition_unitary(
     phases = phases[order]
     Q = Q[:, order]
 
-    dim = len(evals)
-    clusters_list: list[list[int]] = [[0]]
-    for idx in range(1, dim):
-        if abs(evals[idx] - evals[idx - 1]) < deg_tol:
-            clusters_list[-1].append(idx)
-        else:
-            clusters_list.append([idx])
-
-    # Check wrap-around across the -pi / +pi branch cut (e.g., eigenvalue -1)
-    if len(clusters_list) > 1 and abs(evals[-1] - evals[0]) < deg_tol:
-        clusters_list[0] = clusters_list[-1] + clusters_list[0]
-        clusters_list.pop()
-
-    clusters = tuple(np.array(c, dtype=int) for c in clusters_list)
+    clusters, min_gap = cluster_eigenphases_circular(phases, deg_tol=deg_tol)
     return UnitarySpectrum(
         eigenvalues=evals,
         phases=phases,
         eigenvectors=Q,
         clusters=clusters,
         deg_tol=deg_tol,
+        min_inter_cluster_phase_gap=min_gap,
     )
 
 
@@ -253,6 +403,20 @@ def _node_eigenbasis_operators(
     return G_all, R_all
 
 
+def _resolve_quantum_column_scale(
+    space: HilbertSpace,
+    graph: CommunityGraph | None,
+    column_scale: Literal["degree", "strength"],
+) -> np.ndarray | None:
+    if column_scale == "degree":
+        return None
+    if column_scale == "strength":
+        if graph is None:
+            raise ValueError("column_scale='strength' requires `graph` for vertex strengths.")
+        return graph.strengths
+    raise ValueError(f"Unknown quantum column_scale: {column_scale!r}")
+
+
 def transition_matrix_at_step(
     U_pow: np.ndarray,
     space: HilbertSpace,
@@ -260,6 +424,7 @@ def transition_matrix_at_step(
     normalization: NormalizationScheme = "none",
     graph: CommunityGraph | None = None,
     custom_init_fn: CustomInitFn | None = None,
+    column_scale: Literal["degree", "strength"] = "degree",
 ) -> np.ndarray:
     """Compute exact N x N transition matrix ``P(i -> l; t)`` directly from ``U_pow = U^t``."""
     N = space.num_nodes
@@ -286,7 +451,10 @@ def transition_matrix_at_step(
             for l in range(N):
                 P_raw[i, l] = float(np.sum(diag_probs[space.node_slices[l]]))
 
-    return normalize_transition_matrix(P_raw, space.degrees, normalization=normalization)
+    strengths = _resolve_quantum_column_scale(space, graph, column_scale)
+    return normalize_transition_matrix(
+        P_raw, space.degrees, normalization=normalization, strengths=strengths
+    )
 
 
 def finite_time_average_direct(
@@ -298,6 +466,7 @@ def finite_time_average_direct(
     include_t0: bool = True,
     graph: CommunityGraph | None = None,
     custom_init_fn: CustomInitFn | None = None,
+    column_scale: Literal["degree", "strength"] = "degree",
 ) -> np.ndarray:
     """Compute exact finite-time average ``P_bar(T)`` by explicit iterative multiplication ``U^t``.
 
@@ -322,7 +491,10 @@ def finite_time_average_direct(
         if step < T - 1:
             U_pow = U @ U_pow
     P_raw = acc / float(T)
-    return normalize_transition_matrix(P_raw, space.degrees, normalization=normalization)
+    strengths = _resolve_quantum_column_scale(space, graph, column_scale)
+    return normalize_transition_matrix(
+        P_raw, space.degrees, normalization=normalization, strengths=strengths
+    )
 
 
 def finite_time_average(
@@ -336,6 +508,7 @@ def finite_time_average(
     spectrum: UnitarySpectrum | None = None,
     graph: CommunityGraph | None = None,
     custom_init_fn: CustomInitFn | None = None,
+    column_scale: Literal["degree", "strength"] = "degree",
 ) -> np.ndarray:
     """Compute exact finite-time average ``P_bar(T)`` via spectral geometric-series summation.
 
@@ -370,8 +543,12 @@ def finite_time_average(
     weighted_R = (R_all * Phi_T[np.newaxis, :, :]).reshape(N, -1)
     G_flat_conj = G_all.conj().reshape(N, -1)
     P_raw = np.real(weighted_R @ G_flat_conj.T)
+    _validate_raw_transition_matrix(P_raw, context="finite_time_average")
     P_raw = np.clip(P_raw, 0.0, None)
-    return normalize_transition_matrix(P_raw, space.degrees, normalization=normalization)
+    strengths = _resolve_quantum_column_scale(space, graph, column_scale)
+    return normalize_transition_matrix(
+        P_raw, space.degrees, normalization=normalization, strengths=strengths
+    )
 
 
 def infinite_time_average(
@@ -384,6 +561,7 @@ def infinite_time_average(
     spectrum: UnitarySpectrum | None = None,
     graph: CommunityGraph | None = None,
     custom_init_fn: CustomInitFn | None = None,
+    column_scale: Literal["degree", "strength"] = "degree",
 ) -> np.ndarray:
     """Compute exact infinite-time-averaged transition probability matrix ``P_bar(inf)``.
 
@@ -392,7 +570,7 @@ def infinite_time_average(
         p_bar(i -> l) = sum_alpha Tr(P_l Pi_alpha rho_i Pi_alpha),
 
     where ``{Pi_alpha}`` are the orthogonal projectors onto the distinct eigenspaces
-    of ``U`` (grouped within chordal distance ``deg_tol``).
+    of ``U`` (grouped within eigenphase diameter ``deg_tol``).
 
     When ``U`` is non-degenerate (e.g., Fourier walk on the 21-node Mukai network),
     this reduces identically to Mukai & Hatano Eq. (15). When ``U`` has degeneracies
@@ -402,6 +580,7 @@ def infinite_time_average(
     for comparison.
     """
     spec = spectral_decomposition_unitary(U, deg_tol=deg_tol) if spectrum is None else spectrum
+    strengths = _resolve_quantum_column_scale(space, graph, column_scale)
 
     # Fast, low-memory exact block-projector path for incoherent port initialization (Mukai Eq. 13).
     if init == "incoherent_ports" and custom_init_fn is None:
@@ -435,8 +614,11 @@ def infinite_time_average(
                 acc += block_sum
 
         P_raw = acc / space.degrees[:, np.newaxis].astype(float)
+        _validate_raw_transition_matrix(P_raw, context="infinite_time_average(incoherent_ports)")
         P_raw = np.clip(P_raw, 0.0, None)
-        return normalize_transition_matrix(P_raw, space.degrees, normalization=normalization)
+        return normalize_transition_matrix(
+            P_raw, space.degrees, normalization=normalization, strengths=strengths
+        )
 
     G_all, R_all = _node_eigenbasis_operators(
         spectrum=spec, space=space, init=init, graph=graph, custom_init_fn=custom_init_fn
@@ -454,8 +636,11 @@ def infinite_time_average(
     weighted_R = (R_all * mask[np.newaxis, :, :]).reshape(N, -1)
     G_flat_conj = G_all.conj().reshape(N, -1)
     P_raw = np.real(weighted_R @ G_flat_conj.T)
+    _validate_raw_transition_matrix(P_raw, context=f"infinite_time_average({init})")
     P_raw = np.clip(P_raw, 0.0, None)
-    return normalize_transition_matrix(P_raw, space.degrees, normalization=normalization)
+    return normalize_transition_matrix(
+        P_raw, space.degrees, normalization=normalization, strengths=strengths
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -463,36 +648,90 @@ def infinite_time_average(
 # ---------------------------------------------------------------------------
 
 
+def _unweighted_crw_weight_matrix(graph: CommunityGraph) -> np.ndarray:
+    """Build symmetric unweighted CRW weight matrix respecting lazy self-loop ratios ``alpha_i``.
+
+    Simple edges have unit weight ``1.0`` (``graph.adjacency`` excludes self-loops).
+    When vertex ``i`` has a self-loop ``w_ii > 0`` with laziness ratio
+    ``alpha_i = w_ii / sum_{j != i} w_ij``, its diagonal entry is set to
+    ``alpha_i * k_i^{simple}`` so the stay probability is exactly ``alpha_i / (1 + alpha_i)``
+    (matching the weighted lazy walk's ``alpha / (1 + alpha)`` diagonal instead of
+    collapsing to ``1 / (k_i + 1)``).
+    """
+    A_simple = graph.adjacency  # zero diagonal
+    k_simple = A_simple.sum(axis=1)
+    diag_w = np.diag(graph.weights)
+    off_s = graph.weights.sum(axis=1) - diag_w
+
+    W_unw = A_simple.copy()
+    for i in range(graph.num_nodes):
+        if diag_w[i] > 0.0:
+            if off_s[i] > 0.0 and k_simple[i] > 0.0:
+                alpha_i = float(diag_w[i] / off_s[i])
+                W_unw[i, i] = alpha_i * float(k_simple[i])
+            else:
+                # Pure self-loop vertex with no simple neighbors
+                W_unw[i, i] = 1.0
+    return W_unw
+
+
 def classical_rw_transition_matrix(
     graph: CommunityGraph,
     use_edge_weights: bool = False,
 ) -> np.ndarray:
     """Build row-stochastic 1-step classical random walk transition matrix ``T[i, l] = P(i -> l)``."""
-    W = graph.weights if use_edge_weights else graph.adjacency
+    W = graph.weights if use_edge_weights else _unweighted_crw_weight_matrix(graph)
     row_sums = W.sum(axis=1, keepdims=True)
     if np.any(row_sums <= 0.0):
         raise ValueError("Graph contains an isolated vertex with zero degree/strength.")
     return W / row_sums
 
 
+def _resolve_crw_column_scale(
+    graph: CommunityGraph,
+    stationary_scale: np.ndarray,
+    column_scale: ColumnScaleMode,
+) -> np.ndarray:
+    if column_scale == "auto":
+        return stationary_scale
+    if column_scale == "degree":
+        return graph.degrees.astype(float)
+    if column_scale == "strength":
+        return graph.strengths
+    raise ValueError(f"Unknown classical column_scale: {column_scale!r}")
+
+
 def classical_rw_stationary(
     graph: CommunityGraph,
     normalization: NormalizationScheme = "target_degree",
     use_edge_weights: bool = False,
+    column_scale: ColumnScaleMode = "auto",
 ) -> np.ndarray:
     """Exact stationary transition matrix ``P^CRW_inf(i -> l) = pi_l`` on a connected graph.
 
-    For an unweighted connected undirected graph, ``pi_l = k_l / D``, so under Mukai's
+    For an unweighted connected simple graph, ``pi_l = k_l / D``, so under Mukai's
     ``"target_degree"`` normalization every entry equals ``1 / D`` (flat distribution).
+    For lazy walks (``alpha > 0``), ``pi`` is the exact stationary distribution of
+    ``classical_rw_transition_matrix(graph, use_edge_weights=use_edge_weights)``.
+
+    Args:
+        column_scale: Controls column scaling under ``target_degree``/``symmetric_degree``:
+            ``"auto"`` (default) uses vertex strengths ``s_j`` when ``use_edge_weights=True``
+            and unweighted effective degrees ``(1 + alpha_j) k_j^{simple}`` when False;
+            ``"degree"`` forces unweighted ``d_j``; ``"strength"`` forces ``s_j``.
     """
-    scale = graph.strengths if use_edge_weights else graph.degrees.astype(float)
-    pi = scale / np.sum(scale)
+    W_eff = graph.weights if use_edge_weights else _unweighted_crw_weight_matrix(graph)
+    stat_scale = W_eff.sum(axis=1)
+    if np.any(stat_scale <= 0.0):
+        raise ValueError("Graph contains an isolated vertex with zero degree/strength.")
+    pi = stat_scale / np.sum(stat_scale)
     P_raw = np.tile(pi[np.newaxis, :], (graph.num_nodes, 1))
+    norm_scale = _resolve_crw_column_scale(graph, stat_scale, column_scale)
     return normalize_transition_matrix(
         P_raw,
         degrees=graph.degrees,
         normalization=normalization,
-        strengths=scale if use_edge_weights else None,
+        strengths=norm_scale,
     )
 
 
@@ -500,13 +739,22 @@ def classical_rw_finite_average(
     graph: CommunityGraph,
     T: int,
     normalization: NormalizationScheme = "target_degree",
-    include_t0: bool = True,
+    include_t0: bool = False,
     use_edge_weights: bool = False,
+    column_scale: ColumnScaleMode = "auto",
 ) -> np.ndarray:
-    """Exact finite-time average ``(1/T) sum_t T_crw^t`` for the classical random walk."""
+    """Exact finite-time Cesaro average ``(1/T) sum_{t=1}^T T_crw^t`` for the classical random walk.
+
+    Standardizes on ``include_t0=False`` (``t = 1..T``) so ``T=1`` is the genuine 1-step
+    transition matrix ``T_crw`` rather than the identity matrix ``I``.
+    """
     if T <= 0:
         raise ValueError(f"T must be >= 1, got {T}.")
-    T_mat = classical_rw_transition_matrix(graph, use_edge_weights=use_edge_weights)
+    W_eff = graph.weights if use_edge_weights else _unweighted_crw_weight_matrix(graph)
+    stat_scale = W_eff.sum(axis=1)
+    if np.any(stat_scale <= 0.0):
+        raise ValueError("Graph contains an isolated vertex with zero degree/strength.")
+    T_mat = W_eff / stat_scale[:, np.newaxis]
     N = graph.num_nodes
     curr = np.eye(N, dtype=float) if include_t0 else T_mat.copy()
     acc = np.zeros((N, N), dtype=float)
@@ -515,10 +763,10 @@ def classical_rw_finite_average(
         if step < T - 1:
             curr = curr @ T_mat
     P_raw = acc / float(T)
-    scale = graph.strengths if use_edge_weights else None
+    norm_scale = _resolve_crw_column_scale(graph, stat_scale, column_scale)
     return normalize_transition_matrix(
         P_raw,
         degrees=graph.degrees,
         normalization=normalization,
-        strengths=scale,
+        strengths=norm_scale,
     )

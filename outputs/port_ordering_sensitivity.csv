@@ -1,0 +1,15 @@
+graph,is_planar,ordering,offdiag_contrast,self_loc,modularity_like,threshold_accuracy,distinct_evals,ari,worst_f1
+mukai_21_planar,True,Fourier (ascending),2.667134380420902,1.420025857009764,0.2523454289593379,0.9857142857142858,78.0,,
+mukai_21_planar,True,Fourier (geometric),2.6172860391170705,1.4285050154670926,0.24803795786667512,0.9809523809523809,78.0,,
+mukai_21_planar,True,Fourier (degree_desc),2.858590367004727,1.4788482945015566,0.2709512883900419,0.9809523809523809,78.0,,
+mukai_21_planar,True,Fourier random mean (n=50),2.7071212485655307,1.450504578585403,0.255848792628125,0.9837142857142857,78.0,,
+mukai_21_planar,True,Grover (port-invariant),3.885749140271102,2.5751484118437395,0.3708141527041857,0.9571428571428572,26.0,,
+multiscale_5_15_40_nonplanar,False,Fourier (ascending),1.506270545990587,,,,254.0,0.3516029942061983,0.0
+multiscale_5_15_40_nonplanar,False,Fourier (degree_desc),1.6621518994527664,,,,254.0,0.3670083805814864,0.29411764705882354
+multiscale_5_15_40_nonplanar,False,Fourier random mean (n=50),1.5612618706951304,,,,254.0,0.33395549984015316,0.05258640145974112
+multiscale_5_15_40_nonplanar,False,Grover (port-invariant),3.1985802098868152,,,,120.0,1.0,1.0
+equity_stage1_nonplanar,False,Fourier (weight_desc),4.178662058619174,,,,,0.9585444325283828,0.9473684210526315
+equity_stage1_nonplanar,False,Fourier (ascending),4.122718235671707,,,,,0.8307122362256202,0.75
+equity_stage1_nonplanar,False,Fourier (degree_desc),5.507783223981144,,,,,0.919270737028956,0.9
+equity_stage1_nonplanar,False,Fourier random mean (n=25),4.229385143002485,,,,,0.9133046483307501,0.8872084757347914
+equity_stage1_nonplanar,False,Weighted Grover (port-invariant),28.63835041018954,,,,,0.9585444325283828,0.9473684210526315

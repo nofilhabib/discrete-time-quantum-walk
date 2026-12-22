@@ -70,9 +70,17 @@ def build_hilbert_space(graph: CommunityGraph) -> HilbertSpace:
         degrees[i] = k_i
         node_slices.append(slice(offset, offset + k_i))
         for j in nbrs:
+            if (i, j) in arc_to_index:
+                raise ValueError(f"Duplicate directed arc {(i, j)} in graph.ports[{i}].")
             arc_to_index[(i, j)] = len(arcs)
             arcs.append((i, j))
         offset += k_i
+
+    for i, j in arcs:
+        if (j, i) not in arc_to_index:
+            raise ValueError(
+                f"Directed arc {(i, j)} has no reverse arc {(j, i)}; DTQW requires undirected arcs."
+            )
 
     return HilbertSpace(
         num_nodes=graph.num_nodes,
@@ -93,6 +101,8 @@ def fourier_coin(degree: int, phase: float = 2.0 * np.pi) -> np.ndarray:
     """
     if degree <= 0:
         raise ValueError(f"degree must be >= 1, got {degree}.")
+    if not np.isfinite(phase):
+        raise ValueError(f"phase must be finite, got {phase!r}.")
     idx = np.arange(degree, dtype=float)
     angles = (phase / degree) * np.outer(idx, idx)
     return np.exp(1j * angles) / np.sqrt(degree)
@@ -117,8 +127,8 @@ def grover_coin(degree: int, weights: np.ndarray | None = None) -> np.ndarray:
         )
 
     w = np.asarray(weights, dtype=float)
-    if w.shape != (degree,) or np.any(w <= 0.0):
-        raise ValueError("weights must be a 1D strictly positive array of length `degree`.")
+    if w.shape != (degree,) or not np.all(np.isfinite(w)) or np.any(w <= 0.0):
+        raise ValueError("weights must be a 1D finite strictly positive array of length `degree`.")
     amp = np.sqrt(w / np.sum(w)).astype(np.complex128)
     return 2.0 * np.outer(amp, amp.conj()) - np.eye(degree, dtype=np.complex128)
 
@@ -143,12 +153,14 @@ def weighted_phase_grover_coin(
     """
     if degree <= 0:
         raise ValueError(f"degree must be >= 1, got {degree}.")
+    if not np.isfinite(theta):
+        raise ValueError(f"theta must be finite, got {theta!r}.")
     if weights is None:
         amp = np.ones(degree, dtype=np.complex128) / np.sqrt(degree)
     else:
         w = np.asarray(weights, dtype=float)
-        if w.shape != (degree,) or np.any(w <= 0.0):
-            raise ValueError("weights must be a 1D strictly positive array of length `degree`.")
+        if w.shape != (degree,) or not np.all(np.isfinite(w)) or np.any(w <= 0.0):
+            raise ValueError("weights must be a 1D finite strictly positive array of length `degree`.")
         amp = np.sqrt(w / np.sum(w)).astype(np.complex128)
 
     coeff = 1.0 - np.exp(1j * float(theta))
@@ -201,6 +213,11 @@ def build_coin_operator(
 
         if block.shape != (k_i, k_i):
             raise ValueError(f"Coin block at node {i} must have shape {(k_i, k_i)}, got {block.shape}.")
+        if not np.all(np.isfinite(block)):
+            raise ValueError(f"Coin block at node {i} contains non-finite values.")
+        if custom_coin_fn is not None:
+            if not np.allclose(block.conj().T @ block, np.eye(k_i, dtype=np.complex128), atol=1e-10):
+                raise ValueError(f"Custom coin block at node {i} is not unitary.")
         C[sl, sl] = block
 
     return C
@@ -210,6 +227,8 @@ def build_shift_operator(space: HilbertSpace) -> np.ndarray:
     """Build the D x D flip-flop shift operator S (Mukai Eq. 8): S |i -> j> = |j -> i>."""
     S = np.zeros((space.dim, space.dim), dtype=np.complex128)
     for idx, (i, j) in enumerate(space.arcs):
+        if (j, i) not in space.arc_to_index:
+            raise ValueError(f"Reverse arc {(j, i)} missing from HilbertSpace.")
         rev_idx = space.arc_to_index[(j, i)]
         S[rev_idx, idx] = 1.0
     return S
