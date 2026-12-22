@@ -1,7 +1,7 @@
 # Pre-Exposé Mathematical Verification, $N \times N$ Szegedy Solver & Stress-Test Report
 
-**Test Suite Status:** `55 / 55` unit tests pass (`pytest -v`, including 13 new analytical identity tests in `tests/test_pre_expose_verification.py`).  
-**Artifacts:** All CSV/JSON data and 5 figures are stored in `outputs/pre_expose_verification/`.
+**Test Suite Status:** `56 / 56` unit tests pass (`pytest -v`, including 14 analytical identity & standalone $2M\times 2M$ brute-force tests in `tests/test_pre_expose_verification.py`).  
+**Artifacts:** All CSV/JSON data and 5 figures are stored in `outputs/pre_expose_verification/`, plus the full Bright/Dark & $1/R_{\text{eff}}$ ablation in `outputs/bright_dark_ablation.{json,csv,png}`.
 
 ---
 
@@ -61,9 +61,9 @@ Sparse connected weighted graphs at ~12% density (single-threaded BLAS):
 | 60 | 271 | 542 | **0.0026 s** | **0.91 MB** | 0.258 s / 29.3 MB traced (`frob_err = 3.97e-16`, **101× speedup**) |
 | 200 | 2,562 | 5,124 | **0.0166 s** | **9.59 MB** | infeasible dense (~0.39 GB single matrix) |
 | 500 | 15,436 | 30,872 | **0.1775 s** | **59.72 MB** | infeasible dense (~14.20 GB single matrix) |
-| 1,000 | 60,567 | 121,134 | **1.2906 s** | **238.65 MB** | infeasible dense (~218.65 GB single matrix) |
+| 1,000 | 60,567 | 121,134 | **1.2037 s** | **238.65 MB** | infeasible dense (~218.65 GB single matrix) |
 
-**Key takeaway:** Exact $\overline{P}(\infty)$ for Weighted Grover scales cleanly to **$N = 1000$ ($D > 120{,}000$) in 1.29 seconds and <240 MB RAM**, eliminating any need for Krylov approximations on Weighted Grover.
+**Key takeaway:** Exact $\overline{P}(\infty)$ for Weighted Grover scales cleanly to **$N = 1000$ ($D > 120{,}000$) in 1.20 seconds and <240 MB RAM**, eliminating any need for Krylov approximations on Weighted Grover.
 
 ---
 
@@ -110,11 +110,11 @@ Activating the Dark Subspace (mixed initializations: ~75% Dark mass) boosts sect
   - **Effective resistance mechanism:** As bridges get heavier ($0.05 \to 3.0$), mean $1 - w_e R_{\text{eff}}(e)$ on **inter-cluster bridges drops monotonically (`0.712 → 0.288`)** while on **intra-$K_5$ edges it rises (`0.603 → 0.665`)**, keeping $+1$-Dark leakage out of $C_5$ bounded below `12%` even at $w_{\text{out}}/w_{\text{in}} = 3.0$.
 
 ### 3.D Classical Lazy Random Walk Referee-Blocker Baseline (`classical_lazy_rw_baseline.csv`, `classical_lazy_rw_baseline.png`)
-Strict $A_{ii} = 0$ affinity enforced across all 84 combinations of $\gamma \in \{0.0, 0.1, 0.3, 0.5, 0.7, 0.9\} \times T \in \{1, 2, 3, 5, 10, 15, 30\} \times \{\text{instantaneous } P^T, \text{Cesàro } \overline{P}(T)\}$:
+Strict $A_{ii} = 0$ affinity and proper strength normalization (`strengths=g.strengths`, preserving weighted detailed balance) enforced across all 84 combinations of $\gamma \in \{0.0, 0.1, 0.3, 0.5, 0.7, 0.9\} \times T \in \{1, 2, 3, 5, 10, 15, 30\} \times \{\text{instantaneous } P^T, \text{Cesàro } \overline{P}(T)\}$:
 
 | Benchmark | Weighted Grover $\overline{P}(\infty)$ | Best Classical / Lazy RW (Any $\gamma, T$, Mode) | Verdict |
 | :--- | :---: | :---: | :--- |
-| **Multiscale `[5, 15, 40]` (15 seeds)** | **ARI = `0.925`, Worst-F1 = `0.896`** (`SmallContr = 16.25`) | **ARI = `0.648`, Worst-F1 = `0.484`** (Cesàro, $\gamma=0.3, T=2$; max ARI `0.670` at inst. $\gamma=0, T=30$, `Worst-F1 = 0.469`) | **NO Classical Lazy RW $(T, \gamma)$ comes close once $A_{ii}=0$ (`0.896` vs. `0.484`, 1.85× higher Worst-F1).** |
+| **Multiscale `[5, 15, 40]` (15 seeds)** | **ARI = `0.925`, Worst-F1 = `0.896`** (`SmallContr = 16.25`; Bright-only `|w_i>`: `0.994 / 0.989`) | **ARI = `0.651`, Worst-F1 = `0.472`** (inst., $\gamma=0.0, T=2$; max ARI `0.670` at inst. $\gamma=0, T=30$, `Worst-F1 = 0.469`) | **NO Classical Lazy RW $(T, \gamma)$ comes close once $A_{ii}=0$ (`0.896` vs. `0.472`, 1.90× higher Worst-F1; Bright-only 2.10×).** |
 | **Equity Stage 1 ($N=60, D=490$)** | **ARI = `0.959`, Worst-F1 = `0.947`** (`SmallContr = 18.08`) | **ARI = `0.959`, Worst-F1 = `0.947`** (inst. $\gamma=0, T=1$, or lazy $\gamma=0.9$ up to $T=30$) | Tie at optimal short horizon; Weighted Grover achieves this **horizon-free ($T \to \infty$)** without tuning $(\gamma, T)$, whereas standard CRW degrades by $T=15\text{–}30$ (`0.919 → 0.831`). |
 
 ---

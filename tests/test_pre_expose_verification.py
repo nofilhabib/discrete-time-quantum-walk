@@ -319,3 +319,185 @@ def test_single_bridge_cut_edge_has_zero_dark_plus_support(w_bridge: float) -> N
     bridge_col = simple_edges.index((4, 5))
     Pi_dp_edge = E_m.T @ Pi_dp @ E_m
     assert abs(float(Pi_dp_edge[bridge_col, bridge_col])) <= 1e-11
+
+
+def test_standalone_bruteforce_2M_vs_nxn_szegedy_all_graphs_and_inits() -> None:
+    """Independent brute-force 2M x 2M U = S C verification (no dtqw operator/walk helpers reused).
+
+    Verifies unitarity (U^H U = I), exact P_bar(inf) across all 4 initializations,
+    (Pi_{dark,+})_{ee} = 1 - w_e R_eff(e), and ||Pi_dark |w_i>|| = 0 on:
+      1. Path-3 (unweighted and weighted, bipartite)
+      2. Weighted triangle (non-bipartite)
+      3. Weighted mini-barbell (two triangles joined by a weak bridge)
+      4. Random weighted non-bipartite graph (N=8)
+    """
+    from scipy.linalg import schur as _scipy_schur
+
+    def _brute_force(W: np.ndarray, init: str) -> dict[str, object]:
+        N = W.shape[0]
+        arcs: list[tuple[int, int]] = []
+        arc_idx: dict[tuple[int, int], int] = {}
+        node_arcs: list[list[int]] = [[] for _ in range(N)]
+        for i in range(N):
+            for j in range(N):
+                if W[i, j] > 0.0:
+                    idx = len(arcs)
+                    arcs.append((i, j))
+                    arc_idx[(i, j)] = idx
+                    node_arcs[i].append(idx)
+        D = len(arcs)
+        degrees = np.array([len(a) for a in node_arcs], dtype=int)
+        strengths = W.sum(axis=1)
+
+        # Build block-diagonal weighted Grover coin C = (+) (2|w_i><w_i| - I)
+        C = np.zeros((D, D), dtype=np.complex128)
+        for i in range(N):
+            idxs = node_arcs[i]
+            w_vec = np.array([W[i, arcs[a][1]] for a in idxs], dtype=float)
+            amp = np.sqrt(w_vec / np.sum(w_vec))
+            Ci = 2.0 * np.outer(amp, amp) - np.eye(len(idxs))
+            for r_l, r_g in enumerate(idxs):
+                for c_l, c_g in enumerate(idxs):
+                    C[r_g, c_g] = Ci[r_l, c_l]
+
+        # Build flip-flop shift S: S |i -> j> = |j -> i>
+        S = np.zeros((D, D), dtype=np.complex128)
+        for a, (i, j) in enumerate(arcs):
+            S[arc_idx[(j, i)], a] = 1.0
+
+        U = S @ C
+        unitarity_err = float(np.max(np.abs(U.conj().T @ U - np.eye(D))))
+
+        T_mat, Q = _scipy_schur(U, output="complex")
+        assert float(np.linalg.norm(T_mat - np.diag(np.diag(T_mat)))) < 1e-11
+        evals = np.diag(T_mat)
+
+        # Group degenerate eigenvalues directly by chordal distance < 1e-10
+        visited = [False] * D
+        projectors: list[np.ndarray] = []
+        cluster_evals: list[complex] = []
+        for i in range(D):
+            if visited[i]:
+                continue
+            cl = [i]
+            visited[i] = True
+            for j in range(i + 1, D):
+                if not visited[j] and abs(evals[i] - evals[j]) < 1e-10:
+                    cl.append(j)
+                    visited[j] = True
+            Qc = Q[:, cl]
+            projectors.append(Qc @ Qc.conj().T)
+            cluster_evals.append(complex(np.mean(evals[cl])))
+
+        P_raw = np.zeros((N, N), dtype=float)
+        for i in range(N):
+            idxs_i = node_arcs[i]
+            d_i = len(idxs_i)
+            rho_i = np.zeros((D, D), dtype=np.complex128)
+            if init == "incoherent_ports":
+                for a in idxs_i:
+                    rho_i[a, a] = 1.0 / d_i
+            elif init == "weighted_mixed":
+                for a in idxs_i:
+                    rho_i[a, a] = W[i, arcs[a][1]] / strengths[i]
+            elif init == "uniform_superposition":
+                psi = np.zeros(D, dtype=np.complex128)
+                for a in idxs_i:
+                    psi[a] = 1.0 / np.sqrt(d_i)
+                rho_i = np.outer(psi, psi.conj())
+            elif init == "weighted_superposition":
+                psi = np.zeros(D, dtype=np.complex128)
+                for a in idxs_i:
+                    psi[a] = np.sqrt(W[i, arcs[a][1]] / strengths[i])
+                rho_i = np.outer(psi, psi.conj())
+            else:
+                raise ValueError(init)
+
+            rho_inf = np.zeros((D, D), dtype=np.complex128)
+            for Pi in projectors:
+                rho_inf += Pi @ rho_i @ Pi
+            diag_inf = np.real(np.diag(rho_inf))
+            for j in range(N):
+                P_raw[i, j] = float(np.sum(diag_inf[node_arcs[j]]))
+
+        P_norm = P_raw / degrees[np.newaxis, :]
+
+        # Independent Pi_{dark,+} = Pi_{U,+1} - |pi><pi| and Pi_{dark,-} = Pi_{U,-1} - Pi_{bright,-1}
+        plus_proj = sum((Pi for ev, Pi in zip(cluster_evals, projectors) if abs(ev - 1.0) < 1e-7), np.zeros((D, D), dtype=np.complex128))
+        minus_proj = sum((Pi for ev, Pi in zip(cluster_evals, projectors) if abs(ev + 1.0) < 1e-7), np.zeros((D, D), dtype=np.complex128))
+        total_W = float(np.sum(W))
+        pi_vec = np.array([np.sqrt(W[i, j] / total_W) for (i, j) in arcs], dtype=np.complex128)
+        Pi_dp = np.real(plus_proj - np.outer(pi_vec, pi_vec.conj()))
+
+        # Subtract bipartite Bright -1 mode if present
+        T_W = (W / np.sqrt(strengths)[:, None]) / np.sqrt(strengths)[None, :]
+        tw_ev, tw_q = np.linalg.eigh(T_W)
+        Pi_bm = np.zeros((D, D), dtype=np.complex128)
+        for k in range(N):
+            if abs(tw_ev[k] + 1.0) < 1e-8:
+                vk = np.array([np.sqrt(W[i, j] / strengths[i]) * tw_q[i, k] for (i, j) in arcs], dtype=np.complex128)
+                Pi_bm += np.outer(vk, vk.conj())
+        Pi_dm = np.real(minus_proj - Pi_bm)
+
+        # Effective resistance check
+        L = np.diag(strengths) - W
+        Lp = np.linalg.pinv(L, rcond=1e-13)
+        max_reff_err = 0.0
+        for u in range(N):
+            for v in range(u + 1, N):
+                if W[u, v] > 0.0:
+                    e_vec = np.zeros(D, dtype=float)
+                    e_vec[arc_idx[(u, v)]] = 1.0 / np.sqrt(2.0)
+                    e_vec[arc_idx[(v, u)]] = -1.0 / np.sqrt(2.0)
+                    diag_ee = float(e_vec @ Pi_dp @ e_vec)
+                    r_eff = float(Lp[u, u] + Lp[v, v] - 2.0 * Lp[u, v])
+                    max_reff_err = max(max_reff_err, abs(diag_ee - (1.0 - W[u, v] * r_eff)))
+
+        # Zero overlap of |w_i> with total Dark subspace
+        Pi_dark = Pi_dp + Pi_dm
+        max_wp_overlap = 0.0
+        for i in range(N):
+            psi_w = np.zeros(D, dtype=float)
+            for a in node_arcs[i]:
+                psi_w[a] = np.sqrt(W[i, arcs[a][1]] / strengths[i])
+            max_wp_overlap = max(max_wp_overlap, float(np.linalg.norm(Pi_dark @ psi_w)))
+
+        return {
+            "P": P_norm,
+            "unitarity_err": unitarity_err,
+            "max_reff_err": max_reff_err,
+            "max_wp_overlap": max_wp_overlap,
+        }
+
+    # Test graphs: Path-3 (unweighted & weighted), weighted triangle, mini-barbell, random N=8
+    W_mb = np.zeros((6, 6), dtype=float)
+    for u, v, w in [(0, 1, 1.0), (1, 2, 1.4), (0, 2, 0.9), (3, 4, 1.2), (4, 5, 0.8), (3, 5, 1.1), (2, 3, 0.12)]:
+        W_mb[u, v] = W_mb[v, u] = w
+
+    rng = np.random.default_rng(2026)
+    W_r8 = np.zeros((8, 8), dtype=float)
+    for i in range(8):
+        j = (i + 1) % 8
+        W_r8[i, j] = W_r8[j, i] = float(rng.uniform(0.3, 2.0))
+    W_r8[0, 2] = W_r8[2, 0] = float(rng.uniform(0.3, 2.0))
+    for i in range(8):
+        for j in range(i + 2, 8):
+            if W_r8[i, j] == 0.0 and rng.random() < 0.35:
+                W_r8[i, j] = W_r8[j, i] = float(rng.uniform(0.1, 3.0))
+
+    test_cases = [
+        np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]], dtype=float),
+        np.array([[0, 2.5, 0], [2.5, 0, 0.4], [0, 0.4, 0]], dtype=float),
+        np.array([[0, 1.0, 7.5], [1.0, 0, 2.3], [7.5, 2.3, 0]], dtype=float),
+        W_mb,
+        W_r8,
+    ]
+
+    for W in test_cases:
+        for init in ("incoherent_ports", "weighted_mixed", "uniform_superposition", "weighted_superposition"):
+            bf = _brute_force(W, init=init)
+            red = szegedy_infinite_time_average(W, init=init, normalization="target_degree")  # type: ignore[arg-type]
+            assert bf["unitarity_err"] <= 1e-14
+            assert bf["max_reff_err"] <= 1e-12
+            assert bf["max_wp_overlap"] <= 1e-13
+            assert float(np.max(np.abs(red - bf["P"]))) <= 1e-12

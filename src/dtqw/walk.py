@@ -17,6 +17,8 @@ from scipy.linalg import schur
 from dtqw.graph import CommunityGraph
 from dtqw.operators import HilbertSpace
 
+DEFAULT_DEG_TOL: float = 1e-11
+
 CoinInitScheme = Literal[
     "incoherent_ports",
     "weighted_mixed",
@@ -50,7 +52,7 @@ class UnitarySpectrum:
 
 def spectral_decomposition_unitary(
     U: np.ndarray,
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
 ) -> UnitarySpectrum:
     """Compute an orthonormal eigendecomposition of unitary ``U`` and cluster degeneracies.
 
@@ -330,7 +332,7 @@ def finite_time_average(
     init: CoinInitScheme = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
     include_t0: bool = True,
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
     spectrum: UnitarySpectrum | None = None,
     graph: CommunityGraph | None = None,
     custom_init_fn: CustomInitFn | None = None,
@@ -377,7 +379,7 @@ def infinite_time_average(
     space: HilbertSpace,
     init: CoinInitScheme = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
     naive_nondegenerate: bool = False,
     spectrum: UnitarySpectrum | None = None,
     graph: CommunityGraph | None = None,

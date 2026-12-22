@@ -13,10 +13,12 @@ Compares Weighted Grover (alpha=0), Lazy Weighted Grover (alpha=0.5), Fourier DT
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -152,7 +154,9 @@ def _run_graph_benchmark(
     crw_rows: list[tuple[int, dict[str, float], np.ndarray, np.ndarray, dict[int, int | None]]] = []
 
     for idx, T in enumerate(T_values):
-        P_c = classical_rw_finite_average(graph, T=T, normalization="target_degree", use_edge_weights=True)
+        P_c = classical_rw_finite_average(
+            graph, T=T, normalization="target_degree", include_t0=False, use_edge_weights=True
+        )
         m_c, y_c, map_c = _evaluate_model(P_c, graph)
         for k in series_keys:
             crw_series[k][idx] = m_c[k]
@@ -307,7 +311,7 @@ def main() -> None:
     T_values = (2, 3, 5, 10, 20, 40, 80)
 
     # Stock-Stock Stage 0 (Raw) & Stage 1 (TF-IDF)
-    base0, _, mats0, _ = _run_graph_benchmark(
+    base0, crw0_series, mats0, _ = _run_graph_benchmark(
         "Stock-Stock Stage 0: Raw Co-Ownership (MST + Top-6)", g0_stock, T_values, print_per_group=True
     )
     base1, crw1_series, mats1, parts1 = _run_graph_benchmark(
@@ -334,12 +338,52 @@ def main() -> None:
         f"\nManager-Manager graph (N={g_mgr.num_nodes}, |E|={g_mgr.num_edges}, D={g_mgr.num_directed_edges}): "
         f"{m_diag['archetype_counts']}"
     )
-    base_mgr, _, mats_mgr, _ = _run_graph_benchmark(
+    base_mgr, crw_mgr_series, mats_mgr, _ = _run_graph_benchmark(
         "Manager-Manager Portfolio Overlap (TF-IDF, 5 Archetypes, MST + Top-4)",
         g_mgr,
         T_values,
         print_per_group=False,
     )
+
+    # Save structured JSON & CSV logs
+    summary_13f = {
+        "T_values": list(T_values),
+        "crw_include_t0": False,
+        "stock_diagnostics": {k: (v if not isinstance(v, np.generic) else float(v)) for k, v in s_diag.items()},
+        "manager_diagnostics": {k: (v if not isinstance(v, np.generic) else float(v)) for k, v in m_diag.items()},
+        "stock_stage0": {
+            "baselines": base0,
+            "crw_by_T": {str(T): {k: float(crw0_series[k][i]) for k in crw0_series} for i, T in enumerate(T_values)},
+        },
+        "stock_stage1": {
+            "baselines": base1,
+            "crw_by_T": {str(T): {k: float(crw1_series[k][i]) for k in crw1_series} for i, T in enumerate(T_values)},
+        },
+        "manager_manager": {
+            "baselines": base_mgr,
+            "crw_by_T": {str(T): {k: float(crw_mgr_series[k][i]) for k in crw_mgr_series} for i, T in enumerate(T_values)},
+        },
+    }
+    json_path = out_dir / "sec13f_benchmark_summary.json"
+    csv_path = out_dir / "sec13f_benchmark_summary.csv"
+    with open(json_path, "w", encoding="utf-8") as fh:
+        json.dump(summary_13f, fh, indent=2)
+
+    csv_rows: list[dict[str, object]] = []
+    for bench_name, bdict, cseries in [
+        ("stock_stage0", base0, crw0_series),
+        ("stock_stage1", base1, crw1_series),
+        ("manager_manager", base_mgr, crw_mgr_series),
+    ]:
+        for model_name, metrics_dict in bdict.items():
+            row: dict[str, object] = {"benchmark": bench_name, "model": model_name}
+            row.update({k: float(v) for k, v in metrics_dict.items()})
+            csv_rows.append(row)
+        for i, T in enumerate(T_values):
+            row = {"benchmark": bench_name, "model": f"Classical RW sweep (T={T})"}
+            row.update({k: float(cseries[k][i]) for k in cseries})
+            csv_rows.append(row)
+    pd.DataFrame(csv_rows).to_csv(csv_path, index=False)
 
     # Save publication-style figures
     stage0_panels = [
@@ -370,8 +414,8 @@ def main() -> None:
         mats_mgr["Weighted Grover (a=0)"], g_mgr, mgr_rows_for_plot, out_dir / "sec13f_manager_benchmark.png"
     )
 
-    print("\nSaved figures:")
-    for p in (p1, p2, p3):
+    print("\nSaved artifacts:")
+    for p in (json_path, csv_path, p1, p2, p3):
         print(f"  - {p.relative_to(PROJECT_ROOT)}")
 
 

@@ -732,7 +732,10 @@ def run_bridge_coupling_collapse() -> pd.DataFrame:
 
             T_crw = classical_rw_transition_matrix(g_base, use_edge_weights=True)
             P_c3 = normalize_transition_matrix(
-                (T_crw + T_crw @ T_crw + T_crw @ T_crw @ T_crw) / 3.0, g_base.degrees, normalization="target_degree"
+                (T_crw + T_crw @ T_crw + T_crw @ T_crw @ T_crw) / 3.0,
+                g_base.degrees,
+                normalization="target_degree",
+                strengths=g_base.strengths,
             )
             sc_c = _score_matrix_strict(P_c3, g_base)
 
@@ -841,7 +844,9 @@ def _eval_rw_grid_on_graphs(
                     csum += curr
                     if t in acc_by_T:
                         M_raw = curr if mode == "instantaneous" else (csum / float(t))
-                        M_norm = normalize_transition_matrix(M_raw, g.degrees, normalization="target_degree")
+                        M_norm = normalize_transition_matrix(
+                            M_raw, g.degrees, normalization="target_degree", strengths=g.strengths
+                        )
                         acc_by_T[t].append(_score_matrix_strict(M_norm, g))
             for T in T_values:
                 sc_list = acc_by_T[T]

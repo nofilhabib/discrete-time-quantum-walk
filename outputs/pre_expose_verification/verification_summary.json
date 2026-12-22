@@ -288,19 +288,19 @@
       },
       "best_crw_any_gamma_T_by_worst_f1": {
         "benchmark": "multiscale_5_15_40",
-        "gamma": 0.3,
-        "mode": "cesaro",
+        "gamma": 0.0,
+        "mode": "instantaneous",
         "T": 2,
-        "ari": 0.6481764045992171,
-        "ari_std": 0.25211125443644267,
-        "worst_f1": 0.48442601991452566,
-        "worst_f1_std": 0.3871942502831625,
-        "macro_f1": 0.7493154929009236,
-        "macro_f1_std": 0.18612410809281288,
-        "smallest_f1": 0.48442601991452566,
-        "smallest_f1_std": 0.3871942502831625,
-        "smallest_contrast": 150.83255113291767,
-        "smallest_contrast_std": 35.9012284059761
+        "ari": 0.6512600430983196,
+        "ari_std": 0.2496734761384884,
+        "worst_f1": 0.4722202180535514,
+        "worst_f1_std": 0.39979778675742983,
+        "macro_f1": 0.7458749641156144,
+        "macro_f1_std": 0.1905009979687001,
+        "smallest_f1": 0.4722202180535514,
+        "smallest_f1_std": 0.39979778675742983,
+        "smallest_contrast": 74.88090443743955,
+        "smallest_contrast_std": 15.978431406584908
       },
       "best_crw_any_gamma_T_by_ari": {
         "benchmark": "multiscale_5_15_40",
@@ -315,8 +315,8 @@
         "macro_f1_std": 0.2002932713197231,
         "smallest_f1": 0.4687149270482604,
         "smallest_f1_std": 0.4169726927358014,
-        "smallest_contrast": 3.04446476507538,
-        "smallest_contrast_std": 0.9144308310037625
+        "smallest_contrast": 3.2017634121847123,
+        "smallest_contrast_std": 0.9104595315145344
       }
     },
     "equity_stage1": {
@@ -345,7 +345,7 @@
         "macro_f1_std": 0.0,
         "smallest_f1": 0.9523809523809523,
         "smallest_f1_std": 0.0,
-        "smallest_contrast": 55.64455330600862,
+        "smallest_contrast": 37.41630489008738,
         "smallest_contrast_std": 0.0
       },
       "best_crw_any_gamma_T_by_ari": {
@@ -361,7 +361,7 @@
         "macro_f1_std": 0.0,
         "smallest_f1": 0.9523809523809523,
         "smallest_f1_std": 0.0,
-        "smallest_contrast": 55.64455330600862,
+        "smallest_contrast": 37.41630489008738,
         "smallest_contrast_std": 0.0
       }
     }

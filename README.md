@@ -7,7 +7,7 @@ A deterministic, reproducible Python research codebase reproducing **Mukai & Hat
 - **2-Page Research Proposal (PDF):** [`docs/thesis_expose.pdf`](docs/thesis_expose.pdf) ([LaTeX source](docs/thesis_expose.tex))
 - **Pre-Exposé Mathematical Verification Report:** [`outputs/pre_expose_verification/VERIFICATION_REPORT.md`](outputs/pre_expose_verification/VERIFICATION_REPORT.md)
 - **Detailed Research Notes & Diagnostics:** [`NOTES.md`](NOTES.md)
-- **Test Suite:** 55 offline-safe `pytest` unit tests covering unitarity, probability conservation, degenerate eigenprojectors, exact $N \times N$ Szegedy reduction, Effective Resistance identities, RMT pipelines, multiscale metrics, and 13F XML parsing.
+- **Test Suite:** 56 offline-safe `pytest` unit tests covering unitarity, probability conservation, degenerate eigenprojectors, exact $N \times N$ Szegedy reduction, standalone $2M \times 2M$ brute-force checks, Effective Resistance identities, RMT pipelines, multiscale metrics, and 13F XML parsing.
 
 ---
 
@@ -17,8 +17,10 @@ On unweighted planar graphs, Mukai & Hatano (2020) showed that a non-degenerate 
 
 On **weighted, non-planar, multiscale networks**, this hierarchy systematically reverses:
 1. **Fourier port-ordering bias:** Local neighbor numbering is arbitrary on non-planar graphs, introducing **10.7%** relative matrix dispersion (`[2.09, 3.22]` off-diagonal contrast across 50 random port seeds on the 21-node graph) while ignoring edge weights.
-2. **Dark subspace as a multiscale stabilizer:** Once diagonal self-return is excluded in a kernel affinity $A = \frac{1}{2}(\bar{P}+\bar{P}^T)$ ($A_{ii}=0$), the $(D-2N+1)$-dimensional cycle-localized $\pm 1$ dark subspace of the **Weighted Grover (Szegedy) coin**—splitting into $+1$ $\ker(B)$ ($\dim = M-N+1$, edge support $1 - w_e R_{\text{eff}}(e)$) and $-1$ $\ker(|B|)$ ($\dim = M-N$)—anchors small dense cliques while coherent transport integrates large sparse communities, outperforming Fourier DTQWs and all 84 tested Classical and Lazy RW configurations (`WorstF1 = 0.896` vs. best `0.484` weighted; `0.738` vs. `0.095` unweighted).
-3. **Exact $N \times N$ Szegedy solver & candid boundaries:** Our exact $N \times N$ Szegedy solver (`src/dtqw/szegedy.py`) matches full $D \times D$ Schur decomposition to $\le 3 \times 10^{-12}$ while scaling to $N = 1000$ ($D > 120{,}000$) in `1.29 s` and `238.7 MB` RAM without Krylov approximations. Weighted Grover wins strongly on RMT-cleaned sharpened equity weights (`ARI = 0.959` vs. Direct Spectral on $W$ `0.831`) and cleanly isolates the disjoint `Biotech_Clique` in real SEC Form 13F filings (`F1 = 0.923`, 12/12 pure vs. `0.875` for all baselines). Conversely, on sparse Ledoit–Wolf partial correlation matrices (`Direct Louvain ARI = 1.000`) and heavily overlapping multi-style portfolios, direct graph clustering or classical random walks remain stronger.
+2. **Two-regime spectral division of labor:** Once diagonal self-return is excluded in a kernel affinity $A = \frac{1}{2}(\bar{P}+\bar{P}^T)$ ($A_{ii}=0$), the **Weighted Grover (Szegedy) walk** ($\rho_i(0)=\frac{1}{d_i}P_i$) exhibits a clear two-regime reversal:
+   - *Moderate coupling (`[5, 15, 40]`, Equity Stage 1):* Its coherent **Bright spectral kernel** drives the multiscale advantage over Fourier DTQWs (`0.062`), all 84 strength-normalized Classical/Lazy RW configs (`WorstF1 <= 0.472`), Direct $W$ (`0.515`), and dense $1/R_{\text{eff}}$ kernels (`0.738`) — reaching `WorstF1 = 0.989` Bright-only $|\psi_i^{(w)}\rangle$ and `0.896` full mixed (`1.000` weighted-mixed).
+   - *Strong over-coupling ($w_{\text{out}}/w_{\text{in}} \ge 2.0$) & overlapping SEC 13F portfolios:* Its $(D-2N+1)$-dimensional cycle-localized **Dark Subspace** ($\ker(B)\oplus\ker(|B|)$, bridged to edge leverage scores via $(\Pi_{\text{dark},+})_{ee} = 1 - w_e R_{\text{eff}}(e)$) provides 3×–4× higher local contrast and stabilizes recovery (`ARI = 0.793/0.794` vs. Bright-only `0.526/0.565` and $1/R_{\text{eff}}$ `0.357/0.274`; SEC 13F `MacroF1 = 0.626` vs. Bright-only `0.519`).
+3. **Exact $N \times N$ Szegedy solver & candid boundaries:** Our exact $N \times N$ Szegedy solver (`src/dtqw/szegedy.py`) matches full $D \times D$ Schur decomposition to $\le 3 \times 10^{-12}$ while scaling to $N = 1000$ ($D > 120{,}000$) in `1.20 s` and `238.7 MB` RAM without Krylov approximations. Weighted Grover wins strongly on RMT-cleaned sharpened equity weights (`ARI = 0.959` vs. Direct Spectral on $W$ `0.831`) and cleanly isolates the disjoint `Biotech_Clique` in real SEC Form 13F filings (`F1 = 0.923`, 12/12 pure vs. `0.875` for all baselines). Conversely, on sparse Ledoit–Wolf partial correlation matrices (`Direct Louvain ARI = 1.000`) and heavily overlapping multi-style portfolios, direct graph clustering or classical random walks remain stronger.
 
 ---
 
@@ -28,7 +30,7 @@ On **weighted, non-planar, multiscale networks**, this hierarchy systematically 
 | :--- | :--- | :--- | :--- |
 | **1. Mukai Repro & Port Sweep** | $N=21$, $D=78$; 50 random port seeds | Exact $\pm 1$ Grover mult. (`20, 18`); Fourier contrast `2.71 ± 0.24` (`10.7%` disp.); geometric CCW `3.19` | Degree-rewired null collapses contrast `2.67 → 1.01`; port-averaged $\langle\bar{P}\rangle$ restores symmetry (`Acc = 0.986`). |
 | **2. US Equities (Stage 1 RMT)** | 60 stocks, 6 GICS sectors, $T_{\text{obs}}=752$, $\gamma=2$, $D=490$ (5 MP signal modes) | W. Grover: contrast `28.64` vs. Fourier `4.18`; Spec. `ARI = 0.959`; $371$-dim dark space (`186 + 185`), $O((\theta-\pi)^2)$ cont. (`120 → 121`) | Direct Spec. on $W$ drops to `ARI = 0.831`; CRW best $T=3$ ties Spec. ARI. *Boundary:* Stage 2 Partial Corr. Direct Louvain = `1.000`. |
-| **3. Multiscale `[5, 15, 40]`** | $K_5$ + WS(15) + WS(40), 15 seeds, ASPL `1.0 / 2.1 / 3.6`; upward $w_{\text{out}}/w_{\text{in}}$ sweep | **Weighted:** W. Grover `WorstF1 = 0.896`, `MacroF1 = 0.945`; holds `1.000` through $w_{\text{out}}/w_{\text{in}}=0.35$. **Unweighted:** Lazy Grover ($\alpha=0.5$) `WorstF1 = 0.738`; Fourier `0.054` | Best of 84 Classical & Lazy RW $(\gamma, T)$ configs ($A_{ii}=0$): `WorstF1 = 0.484`; Direct $W$ `0.515` (unweighted `0.074`); both $\le 0.23$ at `0.35`. |
+| **3. Multiscale `[5, 15, 40]`** | $K_5$ + WS(15) + WS(40), 15 seeds, ASPL `1.0 / 2.1 / 3.6`; upward $w_{\text{out}}/w_{\text{in}}$ sweep | **Moderate:** Bright $\|\psi_i^{(w)}\rangle$ `WorstF1 = 0.989`, full `0.896` (`weighted_mixed 1.000`; unw. Lazy `0.738`; Fourier `0.062/0.054`). **Over-coupled (`2–3`):** full `ARI = 0.793/0.794` vs. Bright `0.526/0.565` | 84 Classical/Lazy RW configs ($A_{ii}=0$): best `WorstF1 = 0.472`; Direct $W$ `0.515`; dense $1/R_{\text{eff}}$ `0.738` (collapses to `ARI = 0.274` at `3.0`). |
 | **4. SEC EDGAR 13F Co-Ownership** | 25 filers (5 archetypes), $N=82$ stocks (`44/14/14/10`), TF-IDF vs. raw | TF-IDF cuts passive energy **25×**; W. Grover isolates `Biotech_Clique` at `F1 = 0.923` (12/12 pure vs. `0.875` all baselines) | *Boundary:* overlapping Tech/Value cliques favor CRW ($T=40$) / Direct $W$ (`MacroF1 = 0.678` vs. `0.626`); Manager–Manager `0.692` vs. `0.639`. |
 
 ### Visual Highlights
@@ -66,7 +68,8 @@ On **weighted, non-planar, multiscale networks**, this hierarchy systematically 
 │   ├── run_self_loop_sweep.py           # 5. Lazy self-loop alpha-sweep & Louvain resolution diagnostic
 │   ├── run_multiscale_benchmark.py      # 6. Multiscale [5, 15, 40] weighted & unweighted benchmark
 │   ├── run_13f_benchmark.py             # 7. Live/cached SEC EDGAR 13F Stock-Stock & Manager-Manager benchmark
-│   └── run_pre_expose_verification.py   # 8. Exact N×N scaling, Phase-Grover, coupling & Lazy RW verification
+│   ├── run_pre_expose_verification.py   # 8. Exact N×N scaling, Phase-Grover, coupling & Lazy RW verification
+│   └── run_bright_dark_ablation.py      # 9. Bright-only vs. Dark-only vs. Full & 1/R_eff ablation suite
 ├── tests/
 │   ├── test_dtqw.py                     # Core DTQW invariants, Mukai degeneracies & null-model tests
 │   ├── test_finance.py                  # Phase-Grover unitarity, lazy self-loops & RMT graph tests
@@ -115,6 +118,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_self_loop_sweep.py
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_multiscale_benchmark.py
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_13f_benchmark.py
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_pre_expose_verification.py
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/run_bright_dark_ablation.py
 ```
 
 *(Pass `--force-download` to `run_finance_stress_test.py` or `run_13f_benchmark.py` to refresh the local caches from `yfinance` / SEC EDGAR.)*

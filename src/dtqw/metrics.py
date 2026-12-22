@@ -15,6 +15,7 @@ from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 from dtqw.graph import CommunityGraph, PortOrdering, rewire_degree_preserving, with_port_ordering
 from dtqw.operators import CoinType, HilbertSpace, build_evolution_operator
 from dtqw.walk import (
+    DEFAULT_DEG_TOL,
     CoinInitScheme,
     NormalizationScheme,
     UnitarySpectrum,
@@ -62,7 +63,7 @@ class BlockContrastMetrics:
 
 def eigenvalue_degeneracy_summary(
     U: np.ndarray,
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
     spectrum: UnitarySpectrum | None = None,
 ) -> DegeneracySummary:
     """Count eigenvalue clusters and +/-1 degeneracies of unitary operator ``U``."""
@@ -182,7 +183,7 @@ def convergence_curve_quantum(
     T_values: Sequence[int],
     init: CoinInitScheme = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
     spectrum: UnitarySpectrum | None = None,
     graph: CommunityGraph | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -236,7 +237,7 @@ def null_model_rewiring_benchmark(
     num_trials: int = 10,
     init: CoinInitScheme = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
     base_seed: int = 100,
 ) -> dict[str, float]:
     """Compare block-diagonal contrast on ``graph`` vs degree-preserving rewired null graphs."""
@@ -279,7 +280,7 @@ def compare_walks(
     init: CoinInitScheme = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
     crw_finite_T: int = 15,
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
 ) -> dict[str, dict[str, object]]:
     """Run Fourier DTQW, Grover DTQW, and Classical RW (inf & finite T) and collect diagnostics."""
     results: dict[str, dict[str, object]] = {}
@@ -347,7 +348,7 @@ def run_port_ordering_sweep(
     deterministic_orderings: Sequence[PortOrdering] = ("ascending", "geometric", "degree_desc"),
     init: CoinInitScheme = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
 ) -> PortOrderingSweepResult:
     """Evaluate sensitivity of ``P_bar(inf)`` to local port ordering across deterministic & random seeds.
 
@@ -567,7 +568,7 @@ def benchmark_weighted_network(
     fourier_port_avg_seeds: int = 10,
     init: CoinInitScheme = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
-    deg_tol: float = 1e-9,
+    deg_tol: float = DEFAULT_DEG_TOL,
     cluster_seed: int = 42,
 ) -> dict[str, object]:
     """Run all DTQW variants, Classical RW baselines, and direct W clustering on ``graph``.

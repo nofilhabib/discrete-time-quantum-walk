@@ -26,7 +26,12 @@ import numpy as np
 
 from dtqw.graph import CommunityGraph
 from dtqw.operators import HilbertSpace, build_hilbert_space, build_shift_operator
-from dtqw.walk import CoinInitScheme, NormalizationScheme, normalize_transition_matrix
+from dtqw.walk import (
+    DEFAULT_DEG_TOL,
+    CoinInitScheme,
+    NormalizationScheme,
+    normalize_transition_matrix,
+)
 
 SzegedyInit = CoinInitScheme
 
@@ -80,7 +85,7 @@ def _cluster_sorted_real_eigenvalues(evals: np.ndarray, tol: float) -> tuple[np.
 
 def szegedy_spectral_decomposition(
     W: np.ndarray,
-    deg_tol: float = 1e-11,
+    deg_tol: float = DEFAULT_DEG_TOL,
 ) -> SzegedySpectrum:
     """Compute the N x N discriminant eigendecomposition and pseudoinverse kernels for W."""
     W_sym = np.asarray(W, dtype=float)
@@ -288,7 +293,7 @@ def szegedy_infinite_time_average(
     W_or_graph: np.ndarray | CommunityGraph,
     init: SzegedyInit = "incoherent_ports",
     normalization: NormalizationScheme = "target_degree",
-    deg_tol: float = 1e-11,
+    deg_tol: float = DEFAULT_DEG_TOL,
     spectrum: SzegedySpectrum | None = None,
     return_components: bool = False,
 ) -> np.ndarray | SzegedyComponents:
@@ -523,7 +528,7 @@ def compute_effective_resistances(
 
 def build_explicit_dark_projectors(
     graph: CommunityGraph,
-    deg_tol: float = 1e-11,
+    deg_tol: float = DEFAULT_DEG_TOL,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, HilbertSpace]:
     """Construct explicit D x D dark projectors Pi_{dark,+} and Pi_{dark,-} from the single-T_W formulas.
 

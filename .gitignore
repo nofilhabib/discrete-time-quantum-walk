@@ -34,5 +34,6 @@ Thumbs.db
 *.synctex.gz
 *.toc
 
-# Private local outreach drafts (do not publish to public GitHub)
+# Private local outreach drafts & personal CV (do not publish to public GitHub)
 docs/outreach_email.md
+docs/Nofil_Habib_CV_Research.*

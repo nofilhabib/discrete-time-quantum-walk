@@ -175,13 +175,14 @@ Using live Form `13F-HR` long common-equity filings across **25 curated institut
 
 ---
 
-## 11. Pre-Exposé Mathematical Verification & Exact $N \times N$ Szegedy Solver
+## 11. Pre-Exposé Mathematical Verification, Exact $N \times N$ Szegedy Solver & Bright/Dark Ablation
 
-See [`outputs/pre_expose_verification/VERIFICATION_REPORT.md`](outputs/pre_expose_verification/VERIFICATION_REPORT.md) (`src/dtqw/szegedy.py`, `scripts/run_pre_expose_verification.py`, `tests/test_pre_expose_verification.py`, 55 total unit tests) for the complete numerical audit covering:
-1. Exact $O(N^3)$-time, $O(N^2)$-memory Szegedy solver matching dense $D \times D$ Schur decomposition to $\le 3 \times 10^{-12}$ (with Bright degeneracy blocking) and solving $N = 1000$ ($D = 121{,}134$) in **`1.29 s`** and **`238.7 MB`** RAM without Krylov approximations.
-2. Exact Dark Subspace splitting $\dim(K^\perp) = D - 2N + 1 = (M - N + 1) + (M - N)$, Effective Resistance identity $(\Pi_{\text{dark},+})_{ee} = 1 - w_e R_{\text{eff}}(e)$ (Foster's theorem), zero Bright–Dark cross-interference $\Pi_{\text{dark},+} P_j |\pi\rangle = 0$, and smooth $O((\theta-\pi)^2)$ Phase-Grover continuity.
-3. Exact initialization & detailed-balance audit across all four coin initializations (`incoherent_ports`, `weighted_mixed`, `uniform_superposition`, `weighted_superposition`).
-4. Upward multi-edge coupling stress test (`WorstF1 = 1.000` through $w_{\text{out}}/w_{\text{in}} = 0.35$, `0.869` through `0.75`, `~0.65` at `3.0` vs. Direct $W$/CRW $\le 0.23$) and 84-configuration Classical Lazy RW referee-blocker baseline ($A_{ii} = 0$: Weighted Grover `0.896` vs. best Classical/Lazy RW `0.484`).
+See [`outputs/pre_expose_verification/VERIFICATION_REPORT.md`](outputs/pre_expose_verification/VERIFICATION_REPORT.md) and [`outputs/bright_dark_ablation.json`](outputs/bright_dark_ablation.json) (`src/dtqw/szegedy.py`, `scripts/run_pre_expose_verification.py`, `scripts/run_bright_dark_ablation.py`, `tests/test_pre_expose_verification.py`, 56 total unit tests) for the complete numerical audit covering:
+1. Exact $O(N^3)$-time, $O(N^2)$-memory Szegedy solver matching dense $D \times D$ Schur decomposition to $\le 3 \times 10^{-12}$ (and independent brute-force $2M \times 2M$ checks to $\le 1.42 \times 10^{-15}$) while solving $N = 1000$ ($D = 121{,}134$) in **`1.20 s`** and **`238.7 MB`** RAM without Krylov approximations.
+2. Exact Dark Subspace splitting $\dim(K^\perp) = D - 2N + 1 = (M - N + 1) + (M - N)$, exact Effective Resistance bridge $(\Pi_{\text{dark},+})_{ee} = 1 - w_e R_{\text{eff}}(e)$ (Foster's theorem), zero Bright–Dark cross-interference $\Pi_{\text{dark},+} P_j |\pi\rangle = 0$, and smooth $O((\theta-\pi)^2)$ Phase-Grover continuity.
+3. Two-regime Bright vs. Dark ablation (`outputs/bright_dark_ablation.png`):
+   - **Moderate coupling (`[5, 15, 40]`, Equity Stage 1):** Bright-only $|\psi_i^{(w)}\rangle$ ($\Pi_{\text{dark}}|\psi_i^{(w)}\rangle = 0$) achieves `ARI = 0.994, WorstF1 = 0.989` (and `incoherent_ports` gets `0.925 / 0.896`; `weighted_mixed` gets `1.000 / 1.000`), while Dark-only fails alone (`0.171`), proving the **coherent Bright Szegedy spectral kernel** drives the base multiscale gain over all 84 strength-normalized Classical/Lazy RW configs (`WorstF1 <= 0.472`) and dense $1/R_{\text{eff}}$ kernels (`0.738`).
+   - **Strong bridge over-coupling ($w_{\text{out}}/w_{\text{in}} \ge 2.0$) & SEC 13F:** Bright-only (`ARI = 0.526/0.565`), `weighted_mixed` (`0.634/0.605`, injecting initial mass onto heavy bridges), and $1/R_{\text{eff}}$ (`0.357/0.274`) degrade, whereas full `incoherent_ports` ($\rho_i(0) = \frac{1}{d_i}P_i$) holds `ARI = 0.793/0.794` (`WorstF1 = 0.637/0.652`) and lifts SEC 13F `MacroF1` from `0.519` (Bright-only) / `0.493` (`weighted_mixed`, $1/R_{\text{eff}}$) to `0.626` (Dark-only `0.665`), confirming `incoherent_ports` as the cleanest default initialization.
 
 
 

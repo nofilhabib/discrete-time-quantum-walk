@@ -12,10 +12,12 @@ tracking global Spectral/Louvain ARI and per-community Hungarian-matched F1 & co
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -135,12 +137,12 @@ def _run_suite(
         aspls["medium"].append(diag["aspl_medium"])
         aspls["large"].append(diag["aspl_large"])
 
-        # Classical RW sweep over T
+        # Classical RW sweep over T (include_t0=False so T=1 is genuine P_RW^1, not identity I)
         P_crw_3 = None
         P_crw_40 = None
         for t_idx, T in enumerate(T_values):
             P_crw = classical_rw_finite_average(
-                g, T=T, normalization="target_degree", use_edge_weights=weighted
+                g, T=T, normalization="target_degree", include_t0=False, use_edge_weights=weighted
             )
             sc = _score_matrix(P_crw, g)
             for k in metric_keys:
@@ -149,7 +151,7 @@ def _run_suite(
                 P_crw_3 = P_crw
             if s_idx == 0 and T == 35:
                 P_crw_40 = classical_rw_finite_average(
-                    g, T=40, normalization="target_degree", use_edge_weights=weighted
+                    g, T=40, normalization="target_degree", include_t0=False, use_edge_weights=weighted
                 )
 
         # Weighted Grover (alpha=0)
@@ -278,9 +280,47 @@ def main() -> None:
     )
 
     # Secondary check: weighted=False (purely topological)
-    _run_suite(
+    crw_u, base_u, _ = _run_suite(
         weighted=False, num_seeds=args.num_seeds, base_seed=args.base_seed, T_values=T_values
     )
+
+    # Save structured JSON & CSV logs (no stdout-only tables)
+    summary_json: dict[str, object] = {
+        "num_seeds": args.num_seeds,
+        "base_seed": args.base_seed,
+        "T_values": list(T_values),
+        "crw_include_t0": False,
+    }
+    csv_rows: list[dict[str, object]] = []
+    for regime, crw_c, base_c in [("weighted", crw_w, base_w), ("unweighted", crw_u, base_u)]:
+        summary_json[regime] = {
+            "crw_by_T": {
+                str(T): {k: {"mean": float(crw_c[k][0][idx]), "std": float(crw_c[k][1][idx])} for k in crw_c}
+                for idx, T in enumerate(T_values)
+            },
+            "baselines": {
+                name: {k: {"mean": float(v[0]), "std": float(v[1])} for k, v in metrics_dict.items()}
+                for name, metrics_dict in base_c.items()
+            },
+        }
+        for idx, T in enumerate(T_values):
+            row: dict[str, object] = {"regime": regime, "model": f"Classical RW (T={T})", "T": int(T)}
+            for k in crw_c:
+                row[f"{k}_mean"] = float(crw_c[k][0][idx])
+                row[f"{k}_std"] = float(crw_c[k][1][idx])
+            csv_rows.append(row)
+        for name, metrics_dict in base_c.items():
+            row = {"regime": regime, "model": name, "T": None}
+            for k, (mu, sd) in metrics_dict.items():
+                row[f"{k}_mean"] = float(mu)
+                row[f"{k}_std"] = float(sd)
+            csv_rows.append(row)
+
+    json_path = out_dir / "multiscale_benchmark_summary.json"
+    csv_path = out_dir / "multiscale_benchmark_summary.csv"
+    with open(json_path, "w", encoding="utf-8") as fh:
+        json.dump(summary_json, fh, indent=2)
+    pd.DataFrame(csv_rows).to_csv(csv_path, index=False)
 
     p1 = plot_multiscale_rw_vs_dtqw(
         T_values=T_values,
@@ -294,7 +334,9 @@ def main() -> None:
         graph=rep_g,
         output_path=out_dir / "multiscale_heatmaps.png",
     )
-    print("\nSaved figures:")
+    print("\nSaved artifacts:")
+    print(f"  - {json_path.relative_to(PROJECT_ROOT)}")
+    print(f"  - {csv_path.relative_to(PROJECT_ROOT)}")
     print(f"  - {p1.relative_to(PROJECT_ROOT)}")
     print(f"  - {p2.relative_to(PROJECT_ROOT)}")
 

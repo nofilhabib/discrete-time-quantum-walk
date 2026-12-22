@@ -75,6 +75,7 @@ from dtqw.operators import (
     weighted_phase_grover_coin,
 )
 from dtqw.walk import (
+    DEFAULT_DEG_TOL,
     UnitarySpectrum,
     classical_rw_finite_average,
     classical_rw_stationary,
@@ -92,6 +93,7 @@ from dtqw.walk import (
 __all__ = [
     "BlockContrastMetrics",
     "CommunityGraph",
+    "DEFAULT_DEG_TOL",
     "DegeneracySummary",
     "HilbertSpace",
     "MUKAI_DEFAULT_BRIDGES_1BASED",
