@@ -399,7 +399,7 @@ def plot_port_ordering_sensitivity(
     rng = np.random.default_rng(0)
     jitter = rng.uniform(-0.11, 0.11, size=len(off_ratios))
 
-    fig, axes = plt.subplots(1, 4, figsize=(19.0, 4.7), constrained_layout=True)
+    fig, axes = plt.subplots(1, 4, figsize=(19.0, 5.0), constrained_layout=True)
 
     ref_styles = {
         "ascending": ("#2b6cb0", "--", "Ascending IDs"),
@@ -467,17 +467,17 @@ def plot_port_ordering_sensitivity(
     ax.set_xticks([0.0])
     ax.set_xticklabels([f"Random\n(n={sweep.num_random_seeds})"])
     ax.set_xlim(-0.55, 0.55)
-    ax.set_ylim(0.0, 1.05)
+    ax.set_ylim(0.94, 1.00)
     ax.set_ylabel("Threshold accuracy Acc($q=1/D$)")
     ax.set_title("(b) Community Accuracy Sensitivity", fontweight="bold", pad=8)
     ax.grid(True, axis="y", ls=":", color="#e2e8f0")
-    ax.legend(
+    leg_b = ax.legend(
         frameon=True,
         facecolor="white",
         framealpha=0.95,
         fontsize=7.3,
         loc="upper center",
-        bbox_to_anchor=(0.5, -0.15),
+        bbox_to_anchor=(0.5, -0.14),
         ncol=1,
     )
 
@@ -510,7 +510,7 @@ def plot_port_ordering_sensitivity(
     cbar_s = fig.colorbar(im_std, ax=ax, fraction=0.046, pad=0.04)
     cbar_s.set_label("Std across port seeds")
 
-    fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
+    fig.savefig(out, bbox_inches="tight", bbox_extra_artists=(leg_b,), pad_inches=0.14)
     plt.close(fig)
     return out
 

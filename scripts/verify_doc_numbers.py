@@ -317,8 +317,8 @@ def build_checks(J: dict[str, dict]) -> list[NumberCheck]:
         NumberCheck(ex, "Equity Stage1 RegSpec boot ARI", r"Reg\.\\\s*Spec leads boot\s+\$([0-9.]+)\$", boot_rs_ari, T3),
         NumberCheck(ex, "Equity Stage1 CRW boot ARI", r"CRW ties\s+\$([0-9.]+)\$", boot_crw_ari, T3),
         NumberCheck(ex, "Equity Stage1 Direct W ARI", r"Direct \$W\$\s+\$([0-9.]+)\$\s+\(\$k=6\$\)", eq_dw_ari, T3),
-        NumberCheck(ex, "Equity Stage2 clip_zero Grover ARI", r"Stage 2 \\texttt\{clip\\_zero\} Grover\s+\$([0-9.]+)\$", eq_s2_g_ari, T3),
-        NumberCheck(ex, "Equity Stage2 clip_zero Direct ARI", r"Stage 2 \\texttt\{clip\\_zero\} Grover\s+\$[0-9.]+\$\s+vs\.\\\s*\$([0-9.]+)\$", eq_s2_dw_ari, T3),
+        NumberCheck(ex, "Equity Stage2 clip_zero Grover ARI", r"Stage 2 positive-part clipping, \$\\rho_\{ij\}\^\+=\\max\(\\rho_\{ij\},0\)\$, Grover\s+\$([0-9.]+)\$", eq_s2_g_ari, T3),
+        NumberCheck(ex, "Equity Stage2 clip_zero Direct ARI", r"Stage 2 positive-part clipping, \$\\rho_\{ij\}\^\+=\\max\(\\rho_\{ij\},0\)\$, Grover\s+\$[0-9.]+\$\s+vs\.\\\s*\$([0-9.]+)\$", eq_s2_dw_ari, T3),
         # SEC 13F
         NumberCheck(ex, "SEC13F aligned filers", r"2026-09-30\},\s+\$([0-9]+)\$\s+filers", float(s13_filers), 0.0),
         NumberCheck(ex, "SEC13F selected stocks", r"filers,\s+\$([0-9]+)\$\s+true equities", float(s13_stocks), 0.0),
