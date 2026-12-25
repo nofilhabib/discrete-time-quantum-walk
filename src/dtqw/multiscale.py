@@ -123,6 +123,7 @@ def build_multiscale_network(
         weight_matrix=W,
         communities=communities,
         port_ordering=port_ordering,
+        seed=seed,
         self_loop_alpha=self_loop_alpha,
         node_names=node_names,
         community_names=community_names,

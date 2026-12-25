@@ -13,7 +13,9 @@ Outputs CSV/JSON artifacts and 5 publication-style figures into
 from __future__ import annotations
 
 import json
+import os
 import resource
+import subprocess
 import sys
 import time
 import tracemalloc
@@ -341,88 +343,141 @@ def run_identity_and_init_audit(g_ms: CommunityGraph, g_stage1: CommunityGraph, 
 # ---------------------------------------------------------------------------
 
 
-def _current_process_rss_peak_mb() -> float:
-    """Return process peak RSS in MB (macOS ru_maxrss is in bytes; Linux is in KiB)."""
-    ru = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    if sys.platform == "darwin":
-        return ru / (1024.0 * 1024.0)
-    return ru / 1024.0
+def _run_isolated_scaling_worker(N: int, seed: int, num_trials: int) -> dict[str, object]:
+    """Run scaling benchmark for a single graph size ``N`` in clean isolated subprocesses.
+
+    Pass 1 (timing + pure RSS): runs ``num_trials`` timings with ``tracemalloc`` disabled
+    so timing and ``ru_maxrss`` are free of allocator tracing and earlier Schur runs.
+    Pass 2 (traced memory): measures Python ``tracemalloc`` peak on a fresh subprocess.
+    Pass 3 (Schur cross-check for N <= 60): measures dense D x D Schur time, peak, and error.
+    """
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC_DIR)
+    env.setdefault("OPENBLAS_NUM_THREADS", "1")
+    env.setdefault("OMP_NUM_THREADS", "1")
+
+    def _run_sub(code: str) -> dict[str, object]:
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    graph_gen = f"""
+import json, resource, sys, time, tracemalloc
+import numpy as np
+from dtqw.szegedy import szegedy_infinite_time_average
+
+rng = np.random.default_rng({seed})
+N = {N}
+p = 0.12
+mask = rng.random((N, N)) < p
+mask = np.triu(mask, k=1)
+for i in range(N):
+    mask[min(i, (i + 1) % N), max(i, (i + 1) % N)] = True
+W = np.where(mask, rng.uniform(0.2, 1.0, size=(N, N)), 0.0)
+W = W + W.T
+M = int(np.count_nonzero(np.triu(W, k=1)))
+D = 2 * M
+density = 2.0 * M / (N * (N - 1))
+"""
+
+    code_timing = graph_gen + f"""
+trial_times = []
+P_nxn = None
+for _ in range({num_trials}):
+    t0 = time.perf_counter()
+    P_nxn = szegedy_infinite_time_average(W, init="incoherent_ports", normalization="target_degree")
+    trial_times.append(time.perf_counter() - t0)
+assert P_nxn is not None and P_nxn.shape == (N, N)
+ru = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+rss_mb = ru / (1024.0 * 1024.0) if sys.platform == "darwin" else ru / 1024.0
+print(json.dumps({{"M": M, "D": D, "density": density, "trial_times": trial_times, "rss_mb": rss_mb}}))
+"""
+
+    code_mem = graph_gen + """
+tracemalloc.start()
+P_nxn = szegedy_infinite_time_average(W, init="incoherent_ports", normalization="target_degree")
+_, peak_nxn = tracemalloc.get_traced_memory()
+tracemalloc.stop()
+assert P_nxn.shape == (N, N)
+print(json.dumps({"nxn_peak_mb": peak_nxn / (1024.0 * 1024.0)}))
+"""
+
+    res_t = _run_sub(code_timing)
+    res_m = _run_sub(code_mem)
+
+    M = int(res_t["M"])  # type: ignore[arg-type]
+    D = int(res_t["D"])  # type: ignore[arg-type]
+    density = float(res_t["density"])  # type: ignore[arg-type]
+    t_stats = summarize_samples(res_t["trial_times"])  # type: ignore[arg-type]
+    rss_peak_mb = float(res_t["rss_mb"])  # type: ignore[arg-type]
+    nxn_peak_mb = float(res_m["nxn_peak_mb"])  # type: ignore[arg-type]
+
+    t_schur = float("nan")
+    peak_schur_mb = float("nan")
+    frob_err = float("nan")
+    schur_checked = False
+
+    if N <= 60:
+        schur_checked = True
+        code_schur = graph_gen + """
+from dtqw.graph import from_adjacency_matrix
+from dtqw.operators import build_evolution_operator
+from dtqw.walk import infinite_time_average
+
+P_nxn = szegedy_infinite_time_average(W, init="incoherent_ports", normalization="target_degree")
+g_tmp = from_adjacency_matrix(W)
+t0 = time.perf_counter()
+U, _, _, sp = build_evolution_operator(g_tmp, coin="weighted_grover")
+P_schur = infinite_time_average(U, sp, init="incoherent_ports", normalization="target_degree", graph=g_tmp)
+t_schur = time.perf_counter() - t0
+frob_err = float(np.linalg.norm(P_nxn - P_schur, ord="fro"))
+
+tracemalloc.start()
+U2, _, _, sp2 = build_evolution_operator(g_tmp, coin="weighted_grover")
+_ = infinite_time_average(U2, sp2, init="incoherent_ports", normalization="target_degree", graph=g_tmp)
+_, peak_s = tracemalloc.get_traced_memory()
+tracemalloc.stop()
+print(json.dumps({"schur_time_sec": t_schur, "schur_peak_mb": peak_s / (1024.0 * 1024.0), "frob_err": frob_err}))
+"""
+        res_s = _run_sub(code_schur)
+        t_schur = float(res_s["schur_time_sec"])  # type: ignore[arg-type]
+        peak_schur_mb = float(res_s["schur_peak_mb"])  # type: ignore[arg-type]
+        frob_err = float(res_s["frob_err"])  # type: ignore[arg-type]
+
+    return {
+        "N": N,
+        "M": M,
+        "D": D,
+        "density": density,
+        "num_trials": num_trials,
+        "nxn_time_sec": t_stats["median"],
+        "nxn_time_median_sec": t_stats["median"],
+        "nxn_time_iqr_sec": t_stats["iqr"],
+        "nxn_time_mean_sec": t_stats["mean"],
+        "nxn_time_std_sec": t_stats["std"],
+        "nxn_peak_mb": nxn_peak_mb,
+        "process_rss_peak_mb": rss_peak_mb,
+        "isolated_subprocess": True,
+        "tracemalloc_disabled_during_timing": True,
+        "schur_cross_checked": schur_checked,
+        "schur_cross_check_max_N": 60,
+        "schur_time_sec": t_schur,
+        "schur_peak_mb": peak_schur_mb,
+        "schur_dense_est_gb": (D * D * 16.0) / (1024.0 ** 3),
+        "frob_err_vs_schur": frob_err,
+    }
 
 
 def run_scaling_benchmark(num_trials: int = 5) -> pd.DataFrame:
-    print(f"[2/6] Running N x N Szegedy scalability benchmark (N = 60, 200, 500, 1000; {num_trials} trials each)...")
+    print(f"[2/6] Running isolated-subprocess N x N Szegedy scalability benchmark (N = 60, 200, 500, 1000; {num_trials} trials each)...")
     rows = []
-    rng = np.random.default_rng(42)
-
-    for N in (60, 200, 500, 1000):
-        # Connected random weighted graph with ~12% density (guaranteeing connectivity via ring backbone)
-        p = 0.12
-        mask = rng.random((N, N)) < p
-        mask = np.triu(mask, k=1)
-        for i in range(N):
-            mask[min(i, (i + 1) % N), max(i, (i + 1) % N)] = True
-        W = np.where(mask, rng.uniform(0.2, 1.0, size=(N, N)), 0.0)
-        W = W + W.T
-        M = int(np.count_nonzero(np.triu(W, k=1)))
-        D = 2 * M
-        density = 2.0 * M / (N * (N - 1))
-
-        # Run ``num_trials`` fresh timings for exact median / IQR runtime & memory
-        trial_times: list[float] = []
-        peak_traced_mbs: list[float] = []
-        P_nxn = None
-        for _ in range(num_trials):
-            tracemalloc.start()
-            t0 = time.perf_counter()
-            P_nxn = szegedy_infinite_time_average(W, init="incoherent_ports", normalization="target_degree")
-            trial_times.append(time.perf_counter() - t0)
-            _, peak_nxn = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            peak_traced_mbs.append(peak_nxn / (1024.0 * 1024.0))
-        assert P_nxn is not None and P_nxn.shape == (N, N)
-        t_stats = summarize_samples(trial_times)
-        rss_peak_mb = _current_process_rss_peak_mb()
-
-        # Benchmark full D x D Schur ONLY up to N == 60 (for N >= 200, D >= 4800 -> O(D^3) dense is infeasible)
-        t_schur = np.nan
-        peak_schur_mb = np.nan
-        frob_err = np.nan
-        schur_checked = False
-        if N <= 60:
-            schur_checked = True
-            g_tmp = from_adjacency_matrix(W)
-            tracemalloc.start()
-            t0 = time.perf_counter()
-            U, _, _, sp = build_evolution_operator(g_tmp, coin="weighted_grover")
-            P_schur = infinite_time_average(U, sp, init="incoherent_ports", normalization="target_degree", graph=g_tmp)
-            t_schur = time.perf_counter() - t0
-            _, peak_s = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            peak_schur_mb = peak_s / (1024.0 * 1024.0)
-            frob_err = float(np.linalg.norm(P_nxn - P_schur, ord="fro"))
-
-        rows.append(
-            {
-                "N": N,
-                "M": M,
-                "D": D,
-                "density": density,
-                "num_trials": num_trials,
-                "nxn_time_sec": t_stats["median"],
-                "nxn_time_median_sec": t_stats["median"],
-                "nxn_time_iqr_sec": t_stats["iqr"],
-                "nxn_time_mean_sec": t_stats["mean"],
-                "nxn_time_std_sec": t_stats["std"],
-                "nxn_peak_mb": float(np.max(peak_traced_mbs)),
-                "process_rss_peak_mb": rss_peak_mb,
-                "schur_cross_checked": schur_checked,
-                "schur_cross_check_max_N": 60,
-                "schur_time_sec": t_schur,
-                "schur_peak_mb": peak_schur_mb,
-                "schur_dense_est_gb": (D * D * 16.0) / (1024.0 ** 3),
-                "frob_err_vs_schur": frob_err,
-            }
-        )
+    for idx, N in enumerate((60, 200, 500, 1000)):
+        rows.append(_run_isolated_scaling_worker(N=N, seed=42 + idx, num_trials=num_trials))
 
     df = pd.DataFrame(rows)
     df.to_csv(OUT_DIR / "scaling_benchmark.csv", index=False)
@@ -966,16 +1021,15 @@ def run_classical_lazy_rw_baseline(g_stage1: CommunityGraph) -> tuple[pd.DataFra
             ax.set_ylim(y_lo, 1.04)
             ax.set_title(f"{title_pfx} — {ylabel}", fontweight="bold")
             ax.grid(True, which="both", ls=":", color="#e2e8f0")
-            if col_idx == 1:
-                ax.legend(
-                    frameon=True,
-                    facecolor="white",
-                    framealpha=0.95,
-                    fontsize=7.3,
-                    loc="upper center",
-                    bbox_to_anchor=(0.5, -0.18),
-                    ncol=2,
-                )
+            ax.legend(
+                frameon=True,
+                facecolor="white",
+                framealpha=0.95,
+                fontsize=7.3,
+                loc="upper center",
+                bbox_to_anchor=(0.5, -0.18),
+                ncol=2,
+            )
 
     fig.suptitle("Referee-Blocker Baseline: Weighted Grover $\\bar{P}(\\infty)$ vs. Classical RW & Lazy RW ($P_{\\mathrm{lazy}}(\\gamma)$, strict $A_{ii}=0$)", fontweight="bold", y=1.02)
     fig.savefig(OUT_DIR / "classical_lazy_rw_baseline.png", bbox_inches="tight", pad_inches=0.08)
@@ -1018,14 +1072,16 @@ def main() -> None:
     df_scale = run_scaling_benchmark()
     df_pg = run_phase_grover_continuity(g_ms, g_stage1)
     df_sl = run_self_loop_lazy_sweep(g_stage1)
-    df_br = run_bridge_coupling_collapse()
+    bridge_num_seeds = 15
+    df_br = run_bridge_coupling_collapse(num_seeds=bridge_num_seeds)
     df_lazy, lazy_summary = run_classical_lazy_rw_baseline(g_stage1)
 
     identities["provenance"] = provenance_metadata(
         "run_pre_expose_verification.py",
-        seeds={"scaling_seed": 42, "cluster_seed": 42, "bridge_seeds": 15, "lazy_rw_ms_seeds": 15},
+        seeds={"scaling_seed": 42, "cluster_seed": 42, "bridge_seeds": bridge_num_seeds, "lazy_rw_ms_seeds": 15},
         extra={
             "scaling_num_trials": 5,
+            "scaling_isolated_subprocess": True,
             "schur_cross_check_max_N": 60,
             "stage2_negative_handling": "clip_zero",
             "crw_include_t0": False,
@@ -1039,9 +1095,9 @@ def main() -> None:
     print("\n" + "=" * 96)
     print("PRE-EXPOSE VERIFICATION SUITE COMPLETE")
     print("=" * 96)
-    print("\n--- Scaling Benchmark (N x N Szegedy Solver) ---")
+    print("\n--- Scaling Benchmark (N x N Szegedy Solver, Isolated Subprocesses) ---")
     print(df_scale.to_string(index=False))
-    print("\n--- Upward Multi-Edge Coupling Collapse ([5, 15, 40], 5 seeds) ---")
+    print(f"\n--- Upward Multi-Edge Coupling Collapse ([5, 15, 40], {bridge_num_seeds} seeds) ---")
     print(
         df_br[
             [

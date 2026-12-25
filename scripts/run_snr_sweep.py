@@ -163,7 +163,7 @@ def main() -> None:
     # Print concise Markdown table of mean ARI (+/- std)
     header = "| T_obs/N | " + " | ".join(model_names) + " |"
     sep = "| :---: | " + " | ".join([":---:"] * len(model_names)) + " |"
-    print("\n### Mean Spectral ARI (+/- std) across 5 seeds")
+    print(f"\n### Mean Spectral ARI (+/- std) across {args.num_seeds} seeds")
     print(header)
     print(sep)
     for r_idx, obs_ratio in enumerate(obs_ratios):
@@ -173,7 +173,7 @@ def main() -> None:
         ]
         print(f"| {obs_ratio:g} | " + " | ".join(cells) + " |")
 
-    print("\n### Mean Off-Diagonal Block Contrast (+/- std) across 5 seeds")
+    print(f"\n### Mean Off-Diagonal Block Contrast (+/- std) across {args.num_seeds} seeds")
     print(header)
     print(sep)
     for r_idx, obs_ratio in enumerate(obs_ratios):

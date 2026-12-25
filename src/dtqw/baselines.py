@@ -34,6 +34,7 @@ from dtqw.walk import (
     DEFAULT_DEG_TOL,
     ColumnScaleMode,
     NormalizationScheme,
+    _unweighted_crw_weight_matrix,
     classical_rw_transition_matrix,
     normalize_transition_matrix,
 )
@@ -395,7 +396,11 @@ def lazy_rw_transition_matrix(
     M_raw = curr if mode == "instantaneous" else (acc / float(T))
 
     if column_scale == "auto":
-        scale = graph.strengths if use_edge_weights else graph.degrees.astype(float)
+        scale = (
+            graph.strengths
+            if use_edge_weights
+            else _unweighted_crw_weight_matrix(graph).sum(axis=1)
+        )
     elif column_scale == "degree":
         scale = graph.degrees.astype(float)
     elif column_scale == "strength":

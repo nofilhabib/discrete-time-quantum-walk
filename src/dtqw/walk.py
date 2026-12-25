@@ -144,38 +144,118 @@ def cluster_eigenphases_linear(
 
 
 def cluster_eigenphases_circular(
-    sorted_phases: np.ndarray,
+    phases: np.ndarray,
     deg_tol: float = DEFAULT_DEG_TOL,
 ) -> tuple[tuple[np.ndarray, ...], float]:
-    """Cluster sorted eigenphases on ``(-pi, pi]`` with diameter cap ``< deg_tol`` across ``±pi``.
+    """Cluster eigenphases on ``S^1`` with diameter cap ``< deg_tol`` across ``±pi``.
 
-    Unwraps the unit circle at the largest circular gap so clusters straddling the
-    ``-pi / +pi`` branch cut (e.g., eigenvalue ``-1``) are merged seamlessly while
-    strictly enforcing a maximum cluster phase diameter ``< deg_tol``.
+    Accepts arbitrary (sorted or unsorted) real eigenphases, normalizes them into
+    ``(-pi, pi]``, unwraps the unit circle at the largest circular gap so clusters
+    straddling ``-pi / +pi`` merge seamlessly, and enforces conjugate-symmetric
+    diameter-capped splitting on ``(+theta, -theta)`` pairs (scanning strictly negative
+    chaining runs in order of increasing ``|theta|`` to mirror positive runs).
     """
     if deg_tol <= 0.0:
         raise ValueError(f"deg_tol must be > 0, got {deg_tol}.")
-    ph = np.asarray(sorted_phases, dtype=float)
-    dim = len(ph)
+    ph_raw = np.asarray(phases, dtype=float)
+    dim = len(ph_raw)
     if dim == 0:
         return (), float("inf")
     if dim == 1:
         return (np.array([0], dtype=int),), float("inf")
+
+    # Normalize to (-pi, pi] and sort internally while tracking original indices
+    ph_norm = ((ph_raw + np.pi) % (2.0 * np.pi)) - np.pi
+    ph_norm = np.where(ph_norm <= -np.pi, np.pi, ph_norm)
+    sort_order = np.argsort(ph_norm)
+    ph = ph_norm[sort_order]
 
     gaps = np.empty(dim, dtype=float)
     gaps[0] = float((ph[0] + 2.0 * np.pi) - ph[-1])
     gaps[1:] = ph[1:] - ph[:-1]
     cut = int(np.argmax(gaps))
 
-    ring_idx = np.concatenate([np.arange(cut, dim, dtype=int), np.arange(0, cut, dtype=int)])
+    ring_orig_idx = np.concatenate([sort_order[cut:], sort_order[:cut]])
     u_phases = np.concatenate([ph[cut:], ph[:cut] + 2.0 * np.pi])
 
-    clusters, lin_min_gap = cluster_eigenphases_linear(u_phases, deg_tol=deg_tol, indices=ring_idx)
+    # Partition unwrapped phases into single-linkage runs (adjacent gap < deg_tol), then
+    # apply conjugate-symmetric diameter-capped splitting to any run with diameter >= deg_tol.
+    run_starts = [0]
+    for k in range(1, dim):
+        if float(u_phases[k] - u_phases[k - 1]) >= deg_tol:
+            run_starts.append(k)
+    run_starts.append(dim)
 
+    clusters_list: list[np.ndarray] = []
+    cluster_bounds: list[tuple[float, float]] = []
+    chaining_splits = 0
+
+    for r_i in range(len(run_starts) - 1):
+        s0, s1 = run_starts[r_i], run_starts[r_i + 1]
+        run_ph = u_phases[s0:s1]
+        run_idx = ring_orig_idx[s0:s1]
+        if float(run_ph[-1] - run_ph[0]) < deg_tol:
+            clusters_list.append(run_idx.astype(int))
+            cluster_bounds.append((float(run_ph[0]), float(run_ph[-1])))
+            continue
+
+        # Chaining run (diameter >= deg_tol): choose scan direction symmetrically around 0
+        mid_wrapped = float(((0.5 * (run_ph[0] + run_ph[-1]) + np.pi) % (2.0 * np.pi)) - np.pi)
+        if -np.pi + deg_tol < mid_wrapped < -deg_tol:
+            # Strictly negative half-circle: scan from right to left (increasing |theta|)
+            # so (-theta_3, -theta_2, -theta_1) splits as exact mirror of (+theta_1, +theta_2, +theta_3).
+            sub_rev: list[tuple[list[int], float, float]] = []
+            cur_idx = [int(run_idx[-1])]
+            anchor = float(run_ph[-1])
+            cur_lo = anchor
+            for pos in range(len(run_ph) - 2, -1, -1):
+                if float(anchor - run_ph[pos]) < deg_tol:
+                    cur_idx.append(int(run_idx[pos]))
+                    cur_lo = float(run_ph[pos])
+                else:
+                    chaining_splits += 1
+                    sub_rev.append((cur_idx[::-1], cur_lo, anchor))
+                    cur_idx = [int(run_idx[pos])]
+                    anchor = float(run_ph[pos])
+                    cur_lo = anchor
+            sub_rev.append((cur_idx[::-1], cur_lo, anchor))
+            for idxs_c, lo_c, hi_c in reversed(sub_rev):
+                clusters_list.append(np.array(idxs_c, dtype=int))
+                cluster_bounds.append((lo_c, hi_c))
+        else:
+            cur_idx = [int(run_idx[0])]
+            anchor = float(run_ph[0])
+            cur_hi = anchor
+            for pos in range(1, len(run_ph)):
+                if float(run_ph[pos] - anchor) < deg_tol:
+                    cur_idx.append(int(run_idx[pos]))
+                    cur_hi = float(run_ph[pos])
+                else:
+                    chaining_splits += 1
+                    clusters_list.append(np.array(cur_idx, dtype=int))
+                    cluster_bounds.append((anchor, cur_hi))
+                    cur_idx = [int(run_idx[pos])]
+                    anchor = float(run_ph[pos])
+                    cur_hi = anchor
+            clusters_list.append(np.array(cur_idx, dtype=int))
+            cluster_bounds.append((anchor, cur_hi))
+
+    if chaining_splits > 0:
+        logger.warning(
+            "Prevented circular eigenphase single-linkage chaining (%d diameter-cap split(s) at deg_tol=%.2e).",
+            chaining_splits,
+            deg_tol,
+        )
+
+    clusters = tuple(clusters_list)
     if len(clusters) <= 1:
         min_gap = float("inf")
     else:
-        wrap_gap = float((u_phases[0] + 2.0 * np.pi) - u_phases[-1])
+        lin_min_gap = min(
+            cluster_bounds[c + 1][0] - cluster_bounds[c][1]
+            for c in range(len(cluster_bounds) - 1)
+        )
+        wrap_gap = float((cluster_bounds[0][0] + 2.0 * np.pi) - cluster_bounds[-1][1])
         min_gap = float(min(lin_min_gap, wrap_gap))
 
     logger.debug(

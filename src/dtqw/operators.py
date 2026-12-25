@@ -105,7 +105,14 @@ def fourier_coin(degree: int, phase: float = 2.0 * np.pi) -> np.ndarray:
         raise ValueError(f"phase must be finite, got {phase!r}.")
     idx = np.arange(degree, dtype=float)
     angles = (phase / degree) * np.outer(idx, idx)
-    return np.exp(1j * angles) / np.sqrt(degree)
+    mat = np.exp(1j * angles) / np.sqrt(degree)
+    if not np.isclose(phase, 2.0 * np.pi, atol=1e-12):
+        if not np.allclose(mat.conj().T @ mat, np.eye(degree, dtype=np.complex128), atol=1e-10):
+            raise ValueError(
+                f"fourier_coin(degree={degree}, phase={phase!r}) is not unitary; "
+                "phase must be an integer multiple 2*pi*m with gcd(m, degree) == 1."
+            )
+    return mat
 
 
 def grover_coin(degree: int, weights: np.ndarray | None = None) -> np.ndarray:
@@ -215,9 +222,11 @@ def build_coin_operator(
             raise ValueError(f"Coin block at node {i} must have shape {(k_i, k_i)}, got {block.shape}.")
         if not np.all(np.isfinite(block)):
             raise ValueError(f"Coin block at node {i} contains non-finite values.")
-        if custom_coin_fn is not None:
+        if custom_coin_fn is not None or (
+            coin == "fourier" and not np.isclose(fourier_phase, 2.0 * np.pi, atol=1e-12)
+        ):
             if not np.allclose(block.conj().T @ block, np.eye(k_i, dtype=np.complex128), atol=1e-10):
-                raise ValueError(f"Custom coin block at node {i} is not unitary.")
+                raise ValueError(f"Coin block at node {i} is not unitary.")
         C[sl, sl] = block
 
     return C

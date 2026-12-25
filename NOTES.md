@@ -9,7 +9,7 @@ This note documents the exact conventions implemented in this codebase against K
 - **Mukai & Hatano (2020) Fig. 3(a):** `(7, 8), (6, 20), (14, 15)`
 - Using `(7, 8), (6, 14), (20, 15)` instead leaves Community 3 disconnected (because `(20, 15)` is already on Community 3's outer 6-cycle) and yields $|E| = 38$, $D = 76$.
 - Using Mukai & Hatano Fig. 3(a)'s bridges `(7, 8), (6, 20), (14, 15)` gives a connected, 3-fold symmetric triangle of communities with **$N = 21$, $|E| = 39$, $D = 78$** and reproduces the exact Grover $\pm 1$ eigenvalue multiplicities reported in Fig. 3(c) (**20** for $+1$ and **18** for $-1$).
-- **Important hierarchy clarification:** Under spectral clustering on $A = \text{affinity\_from\_transition}(\bar{P})$ ($A_{ii} = 0$), **all four methods (Fourier DTQW, Grover DTQW, Classical RW $T=15$, Direct $W$) reach `ARI = 1.000`** on Mukai-21. Fourier leads specifically on Mukai's $q = 1/D = 1/78$ threshold (`Acc = 0.986`, `Recall = 1.000` vs. Grover `Acc = 0.957`, `Recall = 0.905`).
+- **Important hierarchy clarification:** Under spectral clustering on $A = \text{affinity\_from\_transition}(\bar{P})$ ($A_{ii} = 0$), **all non-stationary methods (Fourier DTQW, Grover DTQW, finite-$T$ Classical RW $T=15$, Direct $W$) reach `ARI = 1.000`** on Mukai-21 (whereas stationary `CRW (inf)` is flat $1/D$). Fourier leads specifically on Mukai's $q = 1/D = 1/78$ threshold (`Acc = 0.986`, `Recall = 1.000` vs. Grover `Acc = 0.957`, `Recall = 0.905`).
 
 ---
 
@@ -28,7 +28,7 @@ $$(C_i^F)_{a, b} = \frac{1}{\sqrt{d_i}} \exp\!\left(i \frac{2\pi a b}{d_i}\right
 whose dynamics depend on arbitrary neighbor numbering, whereas the Grover / Weighted Grover (Szegedy) coin is strictly permutation-invariant.
 
 ### 3.1 Planar Mukai-21 (`outputs/port_ordering_sensitivity.json`, 50 random seeds)
-All contrast values below are off-diagonal block contrast on $\bar{P}$ (reported descriptively, not as a proxy for clustering quality; all methods reach spectral `ARI = 1.000` on Mukai-21):
+All contrast values below are off-diagonal block contrast on $\bar{P}$ (reported descriptively, not as a proxy for clustering quality; all non-stationary methods reach spectral `ARI = 1.000` on Mukai-21):
 
 | Port ordering | Distinct evals | Off-diag contrast on $\bar{P}$ | Mod-like | Mukai Acc ($q = 1/78$) | Recall |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -43,8 +43,8 @@ Mean relative Frobenius matrix dispersion across the 50 random seeds is **10.7%*
 
 ### 3.2 Non-Planar Port-Ordering Sweeps (`outputs/port_ordering_sensitivity.json`)
 On non-planar graphs where no canonical cyclic ordering exists, port ambiguity directly hurts Fourier **spectral clustering ARI** (evaluated on $A = \text{affinity\_from\_transition}(\bar{P})$, $A_{ii} = 0$):
-- **Non-planar `[5, 15, 40]` ($N=60, M=127, D=254$, 50 random port seeds):** Fourier spectral `ARI = 0.334 ± 0.110` (`WorstF1 = 0.053 ± 0.113`, `12.3%` matrix dispersion; port-averaged $\langle\bar{P}\rangle$ gets `ARI = 0.324`) vs. port-invariant Weighted Grover **`ARI = 1.000`, `WorstF1 = 1.000`** (`max diff across seeds = 2.03e-15`).
-- **Non-planar US Equities Stage 1 ($N=60, M=245, D=490$, 25 random port seeds):** Fourier spectral `ARI = 0.913 ± 0.043` (`WorstF1 = 0.887 ± 0.063`, `5.2%` dispersion; `ascending` drops to `0.831`, `degree_desc` `0.919`, `weight_desc` `0.959`, port-avg `0.919`) vs. port-invariant Weighted Grover **`ARI = 0.959`, `WorstF1 = 0.947`**.
+- **Non-planar unweighted seed-0 `[5, 15, 40]` ($N=60, M=127, D=254$, 50 random port permutations):** Fourier spectral `ARI = 0.334 ± 0.110` (`WorstF1 = 0.053 ± 0.113`, `12.3%` matrix dispersion; port-averaged $\langle\bar{P}\rangle$ gets `ARI = 0.324`) vs. port-invariant Weighted Grover **`ARI = 1.000`, `WorstF1 = 1.000`** (`max diff across seeds = 2.00e-15`).
+- **Non-planar US Equities Stage 1 ($N=60, M=245, D=490$, 25 random port permutations):** Fourier spectral `ARI = 0.913 ± 0.043` (`WorstF1 = 0.887 ± 0.063`, `5.2%` dispersion; `ascending` drops to `0.831`, `degree_desc` `0.919`, `weight_desc` `0.959`, port-avg `0.919`) vs. port-invariant Weighted Grover **`ARI = 0.959`, `WorstF1 = 0.947`** (`max diff across seeds = 8.13e-13`).
 
 ---
 
@@ -62,18 +62,18 @@ On non-planar graphs where no canonical cyclic ordering exists, port ambiguity d
 Evaluated on **60 liquid US equities across 6 GICS sectors** (`2022-01-04` to `2024-12-31`, $T_{\text{obs}} = 752$, cached in `data/us_sector_returns.csv`). Contrast is always reported explicitly on $A = \text{affinity\_from\_transition}(\bar{P})$ ($A_{ii} = 0$) as a descriptive property and **not** as a proxy for clustering quality (for instance, `Direct W` has the highest contrast `122.02` on Stage 1 yet lower spectral ARI `0.831`).
 
 ### 5.1 Stage 0, Stage 1 (RMT Denoised) & Stage 2 (Ledoit–Wolf Partial Correlation)
-- **Stage 0 (Raw Pearson, MST $\cup$ Top-6, $M=251, D=502$):** All spectral methods reach `ARI = 0.919` (`NMI = 0.939`); unsupervised Louvain degrades on Fourier (`0.405`, 3 clusters) vs. Weighted Grover (`0.767`, 5 clusters).
+- **Stage 0 (Raw Pearson, MST $\cup$ Top-6, $M=251, D=502$):** Seven spectral methods (`Weighted Grover`, `Phase-Grover`, `Fourier`, `CRW T=15`, `CRW best T=3`, `Direct on W`) reach `ARI = 0.919` (`NMI = 0.939`), whereas `Reg. Spectral (tau=mean_s / 2*mean_s)` scores **`ARI = 0.880` (`NMI = 0.909`)** and `Squared-Evec Bright` drops to **`ARI = 0.231` (`NMI = 0.494`)**; unsupervised Louvain degrades on Fourier (`0.405`, 3 clusters) vs. Weighted Grover (`0.767`, 5 clusters).
 - **Stage 1 (Market residualized + MP RMT clip $\lambda_+ = 1.64$ yielding 5 signal modes + $\gamma = 2$, MST $\cup$ Top-6, $M=245, D=490$):**
   - `Weighted Grover`, `Reg. Spectral (tau=mean_s / 2*mean_s)`, `1/R_eff`, `CRW (T=15 & oracle best T=3)`, `Bright-Only`, `Phase-Grover (oracle best 0.50pi)`, and `Fourier (weight_desc)` all reach **`ARI = 0.959` (`WF1 = 0.947`, `NMI = 0.969`)** on the full-sample $k=6$ graph.
   - **`Direct on W`** drops to `ARI = 0.831` (`WF1 = 0.750`).
   - **Classical `Squared-Eigenvector` ($\sum_k u_{ki}^2 u_{kj}^2$) collapses to `ARI = 0.399`** (`WF1 = 0.000`, `MF1 = 0.464`) on this real noisy correlation graph—demonstrating that the Bright approximation breaks down on real financial noise without Dark stabilization.
   - Off-diagonal contrast on $A$ (descriptive): Weighted Grover `28.64`, Bright-Only `10.71`, Dark-Only `61.46`, Fourier `4.18`, CRW($T=15$) `16.86`, Reg. Spectral `101.35`, Direct $W$ `122.02`.
-- **Stage 1 Robustness — 100-Iteration Block Bootstrap (`block_length = 15`, `top_k = 6`):**
-  - **`Reg. Spectral (tau=mean_s)` leads bootstrap:** `ARI = 0.907` `[0.897, 0.917]`, `WF1 = 0.892` (Wilcoxon vs. Weighted Grover: $p = 6.0\times 10^{-8}$).
-  - **`Full Weighted Grover`:** **`ARI = 0.881`** `[0.869, 0.892]`, `WF1 = 0.864`.
-  - **`Classical RW (T=15)`:** `ARI = 0.876` `[0.863, 0.887]`, `WF1 = 0.844` (statistical tie on ARI, $p = 0.315$).
-  - **`Direct on W`:** `ARI = 0.868` `[0.856, 0.879]`, `WF1 = 0.829` ($p = 0.0040$).
-  - **`Bright-Only (|w_i>)` degrades sharply:** **`ARI = 0.739`** `[0.721, 0.756]`, `WF1 = 0.445` ($p = 2.2\times 10^{-17}$ vs. Full).
+- **Stage 1 Robustness — 500-Iteration Moving-Block Bootstrap (`block_length = 15`, `top_k = 6`, empirical 2.5%–97.5% quantile intervals):**
+  - **`Reg. Spectral (tau=mean_s)`:** `ARI = 0.905` `[0.796, 0.959]`, `WF1 = 0.893` `[0.778, 0.947]` (paired ARI diff `Grover - Reg. Spec`: mean `-0.026`, median `0.000`, 95% diff CI `[-0.119, +0.039]` — strongly overlapping).
+  - **`Full Weighted Grover`:** **`ARI = 0.879`** `[0.771, 0.959]`, `WF1 = 0.863` `[0.706, 0.947]`.
+  - **`Classical RW (T=15)`:** `ARI = 0.876` `[0.774, 0.959]`, `WF1 = 0.847` `[0.597, 0.947]` (paired ARI diff `Grover - CRW`: mean `+0.004`, median `0.000`, 95% diff CI `[-0.080, +0.104]`).
+  - **`Direct on W`:** `ARI = 0.869` `[0.788, 0.959]`, `WF1 = 0.836` `[0.571, 0.947]` (paired ARI diff `Grover - Direct W`: mean `+0.011`, median `0.000`, 95% diff CI `[-0.075, +0.118]`).
+  - **`Bright-Only (|w_i>)` degrades sharply:** **`ARI = 0.740`** `[0.490, 0.919]`, `WF1 = 0.462` `[0.000, 0.905]` (paired ARI diff `Grover - Bright`: mean `+0.139`, median `+0.127`, 95% diff CI `[+0.000, +0.389]`).
 - **Stage 1 Top-$k$ Sensitivity ($k \in \{3, 4, 5, 6, 8\}$):**
   - `Full Weighted Grover` and `Reg. Spectral (tau=mean_s)` hold **`ARI = 0.959`** across **all $k \in \{3, 4, 5, 6, 8\}$**.
   - `Bright-Only` drops to **`0.735`** at $k=8$; `CRW (T=15)` drops to `0.919` ($k=5$) and `0.855` ($k=8$); `Direct W` drops to `0.855` ($k=5$) and `0.831` ($k=6, 8$).
@@ -109,7 +109,7 @@ CRW spectral ARI remains **flat across $T = 1\dots 100$** (`0.622 → 0.582`; `W
 | Dark-Only (`+1 & -1`, incoherent) | 0.487 `[0.471, 0.504]` | 0.121 `[0.086, 0.161]` | 0.584 |
 | Fourier (`weight_desc`) | 0.378 `[0.339, 0.415]` | 0.056 `[0.033, 0.083]` | 0.530 |
 
-*(In the separate 15-seed verification sweep over **73 distinct** Lazy/Std RW configs deduplicated from 84 Cartesian configs, oracle Lazy/Std RW caps at `ARI = 0.651 / WorstF1 = 0.472` at $\gamma=0, T=2$ [max ARI `0.670` at $T=30$] vs. Weighted Grover `0.925 / 0.896` on those same 15 seeds. On unweighted `[5, 15, 40]` across 100 seeds, Full Grover gets `0.740 / 0.599` [Lazy $\alpha=1.0$: `0.746 / 0.612`] vs. Bright-Only `0.711 / 0.485`, Squared-Evec `0.672 / 0.429`, Reg. Spec `0.477 / 0.171`, oracle CRW `0.467 / 0.079`, `1/R_eff` `0.464 / 0.081`, and Fourier `0.449 / 0.053`.)*
+*(Across the **100-seed** weighted `[5, 15, 40]` suite over **73 distinct** Lazy/Std RW configs deduplicated from 84 Cartesian configs, oracle Lazy/Std RW caps at **`ARI = 0.622 / WorstF1 = 0.433`** at $\gamma=0, T=2$ inst. [max ARI `0.622` at $T=1$, WF1 `0.430`]; in the separate 15-seed verification subset, oracle Lazy/Std RW reaches `0.651 / 0.472` vs. Weighted Grover `0.925 / 0.896`. On unweighted `[5, 15, 40]` across 100 seeds, Full Grover gets `0.740 / 0.599` [Lazy $\alpha=1.0$: `0.746 / 0.612`] vs. Bright-Only `0.711 / 0.485`, Squared-Evec `0.672 / 0.429`, Reg. Spec `0.477 / 0.171`, oracle CRW `0.467 / 0.079`, `1/R_eff` `0.464 / 0.081`, and Fourier `0.449 / 0.053`.)*
 
 ### 6.2 Bridge Over-Coupling Crossover (`w_out/w_in = 2.0, 3.0`, 100 seeds; total cut-weight ratio `0.125 / 0.187`)
 At strong bridge over-coupling, `Dark` subspace activation produces a large, highly significant **ARI** crossover over Bright-Only, same-init Bright Component, Squared-Evec, and Regularized Spectral, while `WorstF1` is statistically tied among the top methods (and still far above `1/R_eff` and `Direct W`):
@@ -132,12 +132,12 @@ At strong bridge over-coupling, `Dark` subspace activation produces a large, hig
 
 ## 7. Cleaned, Quarter-Aligned SEC EDGAR Form 13F Benchmark (`outputs/sec13f_benchmark_summary.json`)
 
-### 7.1 Cleaning & Zero-Circularity Audit
-- **Raw CSV cache (`data/sec_13f_holdings.csv`):** `34,530` holdings rows across `25` filers (`9,033` unique CUSIPs).
-- **Single-quarter alignment (`2026-09-30`):** Retains **`23` aligned filers** (`30,190` holdings rows, `8,628` unique CUSIPs), dropping `2` stale filers (`Vanguard: 2025-12-31`, `Pershing Square: 2026-03-31`; `4,340` rows).
-- **Equity universe cleaning (on the `30,190` aligned-quarter rows):** Drops **`837` debt-CUSIP rows** (`297` unique debt CUSIPs) and **`3,114` ETF/fund rows** (`1,843` unique ETF/fund CUSIPs), and merges **`394` dual-class issuer groups** $\to$ **`25,103` equity rows** across **`5,542` unique true equities**.
-- **Selected stock universe ($N = 82$ true equities) & External GICS ground truth:** Mapped strictly offline from canonical corporate issuer CUSIPs (`100%` coverage: `15` Biotechnology, `23` Information Technology, `14` Financials, `30` Other Sectors). **Zero circularity:** shuffling manager archetype labels changes the stock graph by `max diff = 7.77e-16` and leaves labels identical; 40-permutation null tests yield **$p = 0.0244$** across Binary Biotech (`obs ARI 0.838 vs. null 0.009`), 4-group GICS (`0.188 vs. -0.002`), and Manager–Manager (`0.409 vs. 0.012`).
-- **Post-normalization manager weighting (`manager_idf_cosine`, no inert stock-IDF):** Passive-giant energy share drops from **`0.1390` (raw) to `0.0954` (manager-IDF)**.
+### 7.1 Cleaning, Scope & Label-Null Audit
+- **Raw CSV cache (`data/sec_13f_holdings.csv`, live-refreshed with `SH`-only XML filter & Baupost `<value>` unit fix):** `33,702` strictly `SH` holdings rows across `25` filers (`8,742` unique CUSIPs; `828` non-`SH` rows stripped at XML parse time).
+- **Single-quarter alignment (`2026-09-30`):** Retains **`23` aligned filers** (`29,362` holdings rows, `8,337` unique CUSIPs), dropping `2` stale filers (`Vanguard: 2025-12-31`, `Pershing Square: 2026-03-31`; `4,340` rows).
+- **Equity universe cleaning (on the `29,362` aligned-quarter rows):** Drops **`9` remaining debt-CUSIP rows** (`6` unique debt CUSIPs) and **`3,358` ETF/fund/warrant rows** (`2,035` unique CUSIPs), and merges **`382` dual-class issuer groups** $\to$ **`25,010` equity rows** across **`5,485` unique true equities** (`82/82` external GICS equities retained).
+- **Selected stock universe ($N = 82$) & External GICS labels:** An **externally GICS-labeled 82-stock crowdedness panel pre-screened for specialist concentration** (`100%` GICS coverage: `15` Biotechnology, `23` Information Technology, `14` Financials, `30` Other Sectors). 40-permutation GICS label null tests yield **$p = 0.0244$** across Binary Biotech (`obs ARI 0.838 vs. null 0.008`), 4-group GICS (`0.188 vs. -0.002`), and Manager–Manager (`0.409 vs. 0.012`).
+- **Post-normalization manager weighting (`manager_idf_cosine`, no inert stock-IDF):** Passive-giant energy share drops from **`0.1390` (raw) to `0.0952` (manager-IDF)**.
 
 ### 7.2 Empirical Results & Honest Boundaries
 - **Binary External GICS Biotech (Stage 1 `manager_idf_cosine`, 15 Biotech vs. 67 Non-Biotech):**
@@ -151,6 +151,6 @@ At strong bridge over-coupling, `Dark` subspace activation produces a large, hig
 
 ## 8. Exact $N \times N$ Szegedy Solver & Verification (`outputs/pre_expose_verification/VERIFICATION_REPORT.md`)
 
-See [`outputs/pre_expose_verification/VERIFICATION_REPORT.md`](outputs/pre_expose_verification/VERIFICATION_REPORT.md) (`90/90` unit tests passing) for the complete mathematical audit:
-- Exact $O(N^3)$-time, $O(N^2)$-memory Szegedy solver (`src/dtqw/szegedy.py`) cross-checked against dense Schur decomposition for $N \le 60$ (`Frobenius err = 3.92e-16` on random $N=60$), with automatic Schur fallback guard for tiny spectral gaps (`min(1 - |lambda|) < gap_tol`) or pre-clip probability accuracy failures.
-- Scaling at $N = 1000$ ($M = 60{,}567$, $D = 121{,}134$): median runtime **`1.47 s`** (5 trials, IQR **`0.002 s`**), **`231 MB`** traced / **`1.01 GB`** (`1,038 MB`) peak process RSS vs. **`218.7 GB`** for a single dense $D \times D$ complex128 matrix.
+See [`outputs/pre_expose_verification/VERIFICATION_REPORT.md`](outputs/pre_expose_verification/VERIFICATION_REPORT.md) (`101/101` unit tests passing) for the complete mathematical audit:
+- Exact $O(N^3)$-time, $O(N^2)$-memory Szegedy solver (`src/dtqw/szegedy.py`) cross-checked against dense Schur decomposition for $N \le 60$ (`Frobenius err = 3.99e-16` on random $N=60$), with automatic Schur fallback guard for tiny spectral gaps (`min(1 - |lambda|) < gap_tol`) or pre-clip probability accuracy failures.
+- Isolated-subprocess scaling at $N = 1000$ ($M = 60{,}504$, $D = 121{,}008$): median runtime **`1.38 s`** (5 trials with `tracemalloc` disabled, IQR **`0.014 s`**), **`231 MB`** traced / **`576 MB`** (**`0.56 GB`**) clean isolated subprocess RSS vs. **`218.2 GB`** for a single dense $D \times D$ complex128 matrix.

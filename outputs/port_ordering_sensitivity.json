@@ -1,7 +1,7 @@
 {
   "provenance": {
     "script": "run_port_ordering_sweep.py",
-    "generated_utc": "2026-12-22T21:31:16.626831+00:00",
+    "generated_utc": "2026-12-25T11:49:22.543669+00:00",
     "python_version": "3.13.5",
     "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
     "package_versions": {
@@ -183,7 +183,7 @@
       "offdiag_contrast_ratio": 3.885749140271102,
       "contrast_diff": 0.021521438034571235,
       "self_localization_ratio": 2.5751484118437395,
-      "modularity_like_score": 0.3708141527041857,
+      "modularity_like_score": 0.37081415270418566,
       "threshold_q": 0.01282051282051282,
       "threshold_accuracy": 0.9571428571428572,
       "threshold_precision": 0.95,
@@ -191,7 +191,7 @@
       "num_singleton_communities": 0,
       "threshold_q_is_exact_flat_baseline": 1,
       "distinct_evals": 26,
-      "max_diff_across_all_seeds": 2.636779683484747e-16
+      "max_diff_across_all_seeds": 2.498001805406602e-16
     }
   },
   "multiscale_5_15_40_nonplanar": {
@@ -251,11 +251,11 @@
       "worst_f1": 0.0
     },
     "grover_invariant": {
-      "offdiag_contrast": 3.1985802098868152,
+      "offdiag_contrast": 3.198580209886816,
       "ari": 1.0,
       "worst_f1": 1.0,
       "distinct_evals": 120,
-      "max_diff_across_all_seeds": 2.0261570199409107e-15
+      "max_diff_across_all_seeds": 1.9984014443252818e-15
     }
   },
   "equity_stage1_nonplanar": {
@@ -326,7 +326,8 @@
       "ari": 0.9585444325283828,
       "worst_f1": 0.9473684210526315,
       "macro_f1": 0.9832915622389308,
-      "offdiag_contrast": 28.63835041018954
+      "offdiag_contrast": 28.63835041018954,
+      "grover_max_diff_across_seeds": 8.130648931903295e-13
     }
   }
 }

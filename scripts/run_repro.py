@@ -181,6 +181,7 @@ def main() -> None:
     print()
 
     # Degree-preserving rewiring null-model check
+    rewire_base_seed = 100
     null_stats = null_model_rewiring_benchmark(
         graph=graph,
         coin="fourier",
@@ -188,6 +189,7 @@ def main() -> None:
         init=args.coin_init,
         normalization=args.normalization,
         deg_tol=args.deg_tol,
+        base_seed=rewire_base_seed,
     )
     print(f"Null-Model Check (Fourier DTQW, {args.rewire_trials} degree-preserving rewirings):")
     print(
@@ -288,7 +290,7 @@ def main() -> None:
     summary_payload = {
         "provenance": provenance_metadata(
             "run_repro.py",
-            seeds={"port_ordering_seed": args.seed, "rewire_base_seed": 42},
+            seeds={"port_ordering_seed": args.seed, "rewire_base_seed": rewire_base_seed},
             extra={
                 "port_ordering": args.port_ordering,
                 "coin_init": args.coin_init,

@@ -1,4 +1,4 @@
-"""SEC EDGAR Form 13F-HR fetcher, equity universe cleaner, and non-circular co-ownership graphs.
+"""SEC EDGAR Form 13F-HR fetcher, equity universe cleaner, and institutional co-ownership graphs.
 
 Constructs real-world structural institutional co-ownership networks from SEC Form 13F-HR
 long common-equity filings across curated institutional managers in 5 strategy archetypes:
@@ -13,11 +13,12 @@ Hardening guarantees:
     transparently) and fails loudly if any required live filer fetch fails.
   * Requires a real SEC-compliant User-Agent via ``SEC_EDGAR_USER_AGENT`` during live fetches.
   * Filters strictly to true common equities (``sshPrnamtType == "SH"``, excludes convertible
-    debt/principal rows and ETFs/index trusts, merges dual share classes by canonical issuer).
+    debt/principal rows, ETFs/index trusts/closed-end funds, and warrants; merges dual share
+    classes by canonical issuer).
   * Uses explicit ``manager_idf_cosine`` (removing the mathematically inert stock-side IDF)
     and computes passive energy share *after* column L2-normalization.
-  * Uses external MSCI/S&P GICS ground-truth labels (zero derivation from 13F holdings) and
-    provides a 40-permutation label-permutation null test to rule out circularity.
+  * Evaluates an 82-stock crowdedness panel pre-screened for specialist concentration with
+    external MSCI/S&P GICS sector labels, plus a 40-permutation GICS label null test.
 """
 
 from __future__ import annotations
@@ -88,8 +89,14 @@ EXTERNAL_GICS_4GROUP_ORDER: tuple[str, ...] = (
 EXTERNAL_GICS_PROVENANCE = (
     "MSCI / S&P Global Industry Classification Standard (GICS, March 2023 revision: "
     "payment networks V/MA classified under Financials; GICS Sub-Industry 35201010 "
-    "Biotechnology tracked separately from Large-Cap Pharma/Health Care). Mapped offline "
-    "strictly from canonical corporate issuer CUSIP with zero derivation from 13F holdings."
+    "Biotechnology tracked separately from Large-Cap Pharma/Health Care). GICS sector "
+    "labels are assigned externally from canonical corporate issuer CUSIP; the 82-stock "
+    "crowdedness panel was pre-screened for specialist concentration."
+)
+
+UNIVERSE_SELECTION_NOTE = (
+    "82-stock crowdedness panel pre-screened for specialist concentration; "
+    "GICS sector labels assigned externally"
 )
 
 # Verified offline external GICS ground-truth table keyed by canonical 9-char equity CUSIP.
@@ -223,13 +230,16 @@ CURATED_13F_FILERS: tuple[FilerSpec, ...] = (
 )
 
 _ETF_NAME_RE = re.compile(
-    r"(?:\bETF\b|\bISHARES\b|\bSPDR\b|\bVANGUARD\b|\bPROSHARES\b|\bVANECK\b|"
+    r"(?:\bETFS?\b|\bETFIS\b|\bISHARES\b|\bSPDR\b|\bVANGUARD\b|\bPROSHARES\b|\bVANECK\b|"
     r"\bWISDOMTREE\b|\bDIREXION\b|\bSELECT SECTOR\b|\bINVESCO QQQ\b|\bINVESCO EXCH|"
     r"\bSCHWAB STRATEGIC\b|\bFIRST TRUST\b|\bGLOBAL X\b|\bARK ETF\b|\bROUNDHILL\b|"
     r"\bINDEX FDS\b|\bINDEX TR\b|\bEXCHANGE TRADED\b|\bMUN BD FDS\b|\bGOLD TR\b|"
-    r"\bBITCOIN TRUST\b|\bETHEREUM TR\b|\bALGER ETF\b)",
+    r"\bBITCOIN\b|\bETHEREUM\b|\bGRAYSCALE\b|\bBITWISE\b|\bALGER ETF\b|"
+    r"\bMUNIHOLDINGS\b|\bHIGH YIELD\b|\bBOND FUND\b|\bINCOME (?:FD|FUND|TR|TRUST)\b|"
+    r"\bCOMMODITY INDEX\b|\bETC FD\b|\bFUNDS? TRUST\b|\bCOVINGTON TRUST\b|\bWARRANTS?\b)",
     re.IGNORECASE,
 )
+_WARRANT_RE = re.compile(r"\bWARRANTS?\b", re.IGNORECASE)
 _REIT_EXEMPT_RE = re.compile(
     r"(?:REALTY TRUST|PROPERTY TRUST|MORTGAGE TRUST)",
     re.IGNORECASE,
@@ -363,17 +373,30 @@ def parse_13f_infotable_xml(
     pos_shares = agg["shares"] > 0.0
     if bool(pos_shares.any()):
         implied_px = float((agg.loc[pos_shares, "raw_value"] / agg.loc[pos_shares, "shares"]).median())
-        if implied_px < 1.0:
-            scale = 1.0
-            if schema_whole_usd:
+        if schema_whole_usd:
+            if implied_px < 1.0:
+                scale = 1.0
                 logger.warning(
                     "Post-2023 filing (report_date=%s) has median raw_value/shares=%.4f < 1.0; "
                     "treating <value> as legacy USD thousands (scale=1.0) rather than whole USD.",
                     report_date,
                     implied_px,
                 )
+            else:
+                scale = 1000.0
+        elif report_date is None:
+            scale = 1.0 if implied_px < 1.0 else 1000.0
         else:
-            scale = 1000.0
+            if implied_px > 1e5:
+                scale = 1000.0
+                logger.warning(
+                    "Pre-2023 filing (report_date=%s) has median raw_value/shares=%.1f > 1e5; "
+                    "treating <value> as whole USD (scale=1000.0).",
+                    report_date,
+                    implied_px,
+                )
+            else:
+                scale = 1.0
     else:
         scale = 1000.0 if schema_whole_usd else 1.0
 
@@ -576,7 +599,7 @@ def _normalize_issuer_base_name(name: str) -> str:
     """Normalize corporate issuer name to group dual share classes of the same issuer."""
     u = re.sub(r"[^A-Z0-9 ]+", " ", str(name).upper()).strip()
     u = re.sub(r"\s+", " ", u)
-    for suf in (
+    suffixes = (
         " CL A",
         " CL B",
         " CL C",
@@ -587,15 +610,22 @@ def _normalize_issuer_base_name(name: str) -> str:
         " NEW",
         " DEL",
         " FORMERLY",
-    ):
-        if u.endswith(suf):
-            u = u[: -len(suf)].strip()
+    )
+    changed = True
+    while changed:
+        changed = False
+        for suf in suffixes:
+            if u.endswith(suf):
+                u = u[: -len(suf)].strip()
+                changed = True
     return u
 
 
 def _is_etf_or_fund_issuer(issuer_name: str) -> bool:
-    """Return True iff ``issuer_name`` identifies an ETF, index trust, or fund (excluding REITs)."""
+    """Return True iff ``issuer_name`` identifies an ETF, fund, warrant, or non-REIT trust."""
     s = str(issuer_name or "")
+    if _WARRANT_RE.search(s):
+        return True
     return bool(_ETF_NAME_RE.search(s)) and not bool(_REIT_EXEMPT_RE.search(s))
 
 
@@ -1005,7 +1035,7 @@ def build_13f_stock_graphs(
     effective_label_source: str = label_source
 
     if label_source != "holdings_archetype" and len(external_present) > 0:
-        # Archetype-free selection & non-circular external GICS ground truth
+        # Externally GICS-labeled 82-stock crowdedness panel (pre-screened for specialist concentration)
         sel_cusips = external_present
         communities, community_names = _build_external_gics_partition(sel_cusips, label_source)
         # Reorder stocks cleanly by community block for interpretable heatmap layout
@@ -1090,6 +1120,7 @@ def build_13f_stock_graphs(
         "display_names": display_names,
         "label_source": effective_label_source,
         "label_provenance": label_provenance,
+        "universe_selection_note": UNIVERSE_SELECTION_NOTE,
         "external_label_coverage": external_coverage,
         "passive_energy_share_raw": raw_passive_share,
         "passive_energy_share_manager_idf": midf_passive_share,
@@ -1180,21 +1211,16 @@ def run_13f_label_permutation_null_test(
     gamma: float = 2.0,
     target_report_date: str | None = None,
 ) -> dict[str, object]:
-    """Run a label-permutation null test (default 40 random assignments) to rule out circularity.
+    """Run a label-permutation null test (default 40 random assignments) against external GICS & archetype labels.
 
-    Performs three complementary checks on the aligned, cleaned true-equity 13F panel:
-      1. **Archetype-shuffle invariance check on Stock-Stock external GICS graph:**
-         Randomly permutes the 23 managers' archetype labels and verifies that both the
-         constructed ``manager_idf_cosine`` stock graph ``W`` and the external GICS stock
-         labels remain **identically invariant** (max weight diff == 0.0), proving zero
-         circularity from manager archetypes.
-      2. **Manager-Manager archetype permutation null test (``n_permutations``):**
-         Evaluates Weighted Grover Spectral ARI against ``n_permutations`` random shuffles
-         of the manager archetype labels and computes an exact permutation p-value.
-      3. **Stock-Stock external GICS permutation null tests (``n_permutations``):**
+    Performs two permutation null tests on the aligned, cleaned true-equity 13F panel:
+      1. **Stock-Stock external GICS permutation null tests (``n_permutations``):**
          Evaluates Weighted Grover Spectral ARI against ``n_permutations`` random shuffles
          of both binary ``external_gics_biotech`` and 4-group ``external_gics_4group``
          labels, reporting observed ARI, null mean/std, and empirical p-value.
+      2. **Manager-Manager archetype permutation null test (``n_permutations``):**
+         Evaluates Weighted Grover Spectral ARI against ``n_permutations`` random shuffles
+         of the manager archetype labels and computes an exact permutation p-value.
     """
     from sklearn.metrics import adjusted_rand_score
 
@@ -1215,21 +1241,6 @@ def run_13f_label_permutation_null_test(
     )
     _, g_sb, _ = build_13f_stock_graphs(
         aligned_df, top_k=top_k_stock, gamma=gamma, label_source="external_gics_biotech"
-    )
-
-    # Check exact invariance of Stock-Stock external-GICS graph under random manager archetype shuffle
-    mgr_df = aligned_df[["manager_name", "archetype"]].drop_duplicates().sort_values("manager_name")
-    mgr_names = mgr_df["manager_name"].tolist()
-    mgr_archs = mgr_df["archetype"].tolist()
-    perm_arch_map = dict(zip(mgr_names, rng.permutation(mgr_archs)))
-    df_shuffled_arch = aligned_df.copy()
-    df_shuffled_arch["archetype"] = df_shuffled_arch["manager_name"].map(perm_arch_map)
-    _, g_s4_shuf, _ = build_13f_stock_graphs(
-        df_shuffled_arch, top_k=top_k_stock, gamma=gamma, label_source="external_gics_4group"
-    )
-    stock_graph_max_diff_under_arch_shuffle = float(np.max(np.abs(g_s4.weights - g_s4_shuf.weights)))
-    stock_labels_identical_under_arch_shuffle = bool(
-        np.array_equal(g_s4.node_to_community, g_s4_shuf.node_to_community)
     )
 
     # 2. Stock-Stock permutation null distributions (Weighted Grover)
@@ -1274,8 +1285,7 @@ def run_13f_label_permutation_null_test(
         "seed": int(seed),
         "aligned_report_date": align_info["aligned_report_date"],
         "num_aligned_filers": align_info["num_aligned_filers"],
-        "external_stock_graph_max_diff_under_archetype_shuffle": stock_graph_max_diff_under_arch_shuffle,
-        "external_stock_labels_invariant_under_archetype_shuffle": stock_labels_identical_under_arch_shuffle,
+        "universe_selection_note": UNIVERSE_SELECTION_NOTE,
         "manager_archetype_null_test": {
             "observed_ari": obs_ari_mgr,
             "null_ari_mean": float(np.mean(null_aris_mgr)),

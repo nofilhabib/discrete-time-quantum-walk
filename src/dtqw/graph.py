@@ -137,11 +137,31 @@ class CommunityGraph:
                     f"ports[{i}]={nbrs!r} does not match incident edges {sorted(expected_nbrs[i])}."
                 )
 
-        # Validate community assignments
+        # Validate community assignments: exact disjoint partition of 0..N-1 matching node_to_community
         ntc = np.asarray(self.node_to_community, dtype=int)
         if ntc.ndim != 1 or ntc.shape[0] != N:
             raise ValueError(
                 f"node_to_community must have shape ({N},), got {ntc.shape}."
+            )
+        seen_nodes: set[int] = set()
+        for cid, members in self.communities.items():
+            if len(set(members)) != len(members):
+                raise ValueError(f"Duplicate node entries in community {cid}: {members!r}.")
+            for node in members:
+                node_int = int(node)
+                if not (0 <= node_int < N):
+                    raise ValueError(
+                        f"Community {cid} contains out-of-range node {node_int} (N={N})."
+                    )
+                if node_int in seen_nodes:
+                    raise ValueError(
+                        f"Node {node_int} appears in multiple communities (overlapping partition)."
+                    )
+                seen_nodes.add(node_int)
+        if len(seen_nodes) != N:
+            missing_nodes = sorted(set(range(N)) - seen_nodes)
+            raise ValueError(
+                f"communities must partition all {N} nodes; missing nodes={missing_nodes[:5]}."
             )
         for i in range(N):
             cid = int(ntc[i])
@@ -181,12 +201,14 @@ class CommunityGraph:
 
     @property
     def self_loop_alphas(self) -> np.ndarray:
-        """Per-node laziness ratio ``alpha_i = w_ii / sum_{j != i} w_ij`` (0 if ``w_ii == 0``)."""
+        """Per-node laziness ratio ``alpha_i = w_ii / sum_{j != i} w_ij`` (0 if ``w_ii == 0``, ``inf`` if pure loop)."""
         diag = np.diag(self.weights)
         off_strengths = self.weights.sum(axis=1) - diag
         alphas = np.zeros(self.num_nodes, dtype=float)
         has_off = off_strengths > 0.0
         alphas[has_off] = diag[has_off] / off_strengths[has_off]
+        pure_loop = (~has_off) & (diag > 0.0)
+        alphas[pure_loop] = np.inf
         return alphas
 
     def is_connected(self) -> bool:
@@ -529,11 +551,24 @@ def from_adjacency_matrix(
     if communities is None:
         comm_map = {0: tuple(range(num_nodes))}
     else:
-        comm_map = {cid: tuple(sorted(nodes)) for cid, nodes in communities.items()}
+        comm_map = {}
+        for cid, nodes in communities.items():
+            nodes_list = [int(n) for n in nodes]
+            if len(set(nodes_list)) != len(nodes_list):
+                raise ValueError(f"Duplicate node entries in community {cid}.")
+            comm_map[cid] = tuple(sorted(nodes_list))
 
     node_to_comm = np.full(num_nodes, -1, dtype=int)
     for cid, nodes in comm_map.items():
         for node in nodes:
+            if not (0 <= node < num_nodes):
+                raise ValueError(
+                    f"Community {cid} contains out-of-range node {node} (N={num_nodes})."
+                )
+            if node_to_comm[node] >= 0:
+                raise ValueError(
+                    f"Node {node} belongs to multiple communities ({node_to_comm[node]} and {cid})."
+                )
             node_to_comm[node] = cid
     if np.any(node_to_comm < 0):
         raise ValueError("Every node must belong to a community.")
@@ -587,14 +622,23 @@ def add_lazy_self_loops(
                 base_edges.append((i, i))
 
     edges = tuple(sorted(base_edges))
-    ports = _compute_ports(
-        num_nodes=graph.num_nodes,
-        edges=edges,
-        port_ordering=graph.port_ordering,  # type: ignore[arg-type]
-        positions=graph.positions,
-        weights=W,
-        seed=seed,
-    )
+    if graph.port_ordering == "random":
+        ports = tuple(
+            tuple(
+                [int(j) for j in graph.ports[i] if int(j) != i]
+                + ([i] if W[i, i] > 0.0 else [])
+            )
+            for i in range(graph.num_nodes)
+        )
+    else:
+        ports = _compute_ports(
+            num_nodes=graph.num_nodes,
+            edges=edges,
+            port_ordering=graph.port_ordering,  # type: ignore[arg-type]
+            positions=graph.positions,
+            weights=W,
+            seed=seed,
+        )
     return CommunityGraph(
         num_nodes=graph.num_nodes,
         edges=edges,

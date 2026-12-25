@@ -20,6 +20,7 @@ from dtqw.baselines import (
     cluster_regularized_spectral,
     deduplicated_lazy_rw_grid,
     evaluate_regularized_spectral,
+    lazy_rw_transition_matrix,
     regularized_normalized_adjacency,
     squared_eigenvector_bright_kernel,
 )
@@ -45,12 +46,15 @@ from dtqw.metrics import (
     cluster_affinity_spectral,
     eigenvalue_degeneracy_summary,
     per_community_block_contrast,
+    run_port_ordering_sweep,
     score_community_kernel,
 )
-from dtqw.operators import build_evolution_operator
+from dtqw.multiscale import build_multiscale_network
+from dtqw.operators import build_evolution_operator, fourier_coin
 from dtqw.sec13f import (
     EXTERNAL_GICS_BY_CUSIP,
     SEC_USER_AGENT_ENV_VAR,
+    _normalize_issuer_base_name,
     _resolve_sec_user_agent,
     align_13f_reporting_quarter,
     build_13f_stock_graphs,
@@ -60,11 +64,13 @@ from dtqw.sec13f import (
     run_13f_label_permutation_null_test,
 )
 from dtqw.szegedy import (
+    DEFAULT_GAP_TOL,
     compute_effective_resistances,
     szegedy_infinite_time_average,
     szegedy_spectral_decomposition,
 )
 from dtqw.walk import (
+    circular_phase_distance,
     classical_rw_finite_average,
     classical_rw_stationary,
     classical_rw_transition_matrix,
@@ -796,7 +802,215 @@ def test_sec13f_hardening_pipeline_regressions() -> None:
     assert diag_ext["passive_energy_share_manager_idf"] < diag_ext["passive_energy_share_raw"]
 
     null_res = run_13f_label_permutation_null_test(df_ext, n_permutations=20, seed=42, top_k_stock=4, top_k_manager=2)
-    assert null_res["external_stock_graph_max_diff_under_archetype_shuffle"] <= 1e-14
-    assert null_res["external_stock_labels_invariant_under_archetype_shuffle"] is True
+    assert "pre-screened for specialist concentration" in str(null_res["universe_selection_note"])
+    assert "external_stock_graph_max_diff_under_archetype_shuffle" not in null_res
     assert null_res["stock_biotech_gics_null_test"]["observed_ari"] > 0.80  # type: ignore[index]
     assert abs(float(null_res["stock_biotech_gics_null_test"]["null_ari_mean"])) < 0.25  # type: ignore[index]
+
+
+# ---------------------------------------------------------------------------
+# 4. Post-Audit Step 1 Regression Tests (H2-H6, M1-M4, L3)
+# ---------------------------------------------------------------------------
+
+
+def test_circular_phase_distance_and_unsorted_conjugate_clustering() -> None:
+    """Verify circular_phase_distance wraps across ±pi and cluster_eigenphases_circular handles unsorted/conjugate inputs."""
+    # Branch-cut wrap checks (kills removing min(diff, 2*pi - diff))
+    assert np.isclose(circular_phase_distance(-np.pi + 1e-13, np.pi), 1e-13, atol=1e-15)
+    assert np.isclose(circular_phase_distance(-np.pi + 1e-13, np.pi - 1e-13), 2e-13, atol=1e-15)
+    assert np.isclose(circular_phase_distance(0.0, 2.0 * np.pi - 1e-13), 1e-13, atol=1e-15)
+
+    # -1 eigenvalue with tiny negative imaginary part must still count in multiplicity_minus_one
+    U_minus = np.diag([1.0 + 0.0j, np.exp(1j * (-np.pi + 1e-13)), np.exp(1j * (np.pi - 1e-13))])
+    deg = eigenvalue_degeneracy_summary(U_minus, deg_tol=1e-11)
+    assert deg.num_distinct == 2
+    assert deg.multiplicity_plus_one == 1
+    assert deg.multiplicity_minus_one == 2
+
+    # Unsorted phases across ±pi must merge indices 0 and 2 cleanly
+    ph_unsorted = np.array([np.pi - 1e-13, 0.0, -np.pi + 1e-13])
+    clusters_u, min_gap_u = cluster_eigenphases_circular(ph_unsorted, deg_tol=1e-11)
+    cluster_sets = {frozenset(int(i) for i in cl) for cl in clusters_u}
+    assert cluster_sets == {frozenset({0, 2}), frozenset({1})}
+    assert np.isclose(min_gap_u, np.pi, atol=1e-10)
+
+    # Conjugate-symmetric diameter-capped splitting on chaining triplets (+theta vs -theta)
+    tol = 1e-11
+    pos_trip = np.array([1.0, 1.0 + 0.6 * tol, 1.0 + 1.1 * tol])
+    neg_trip = -pos_trip[::-1]
+    ph_conj = np.concatenate([neg_trip, pos_trip])
+    cl_conj, _ = cluster_eigenphases_circular(ph_conj, deg_tol=tol)
+    pos_sizes = sorted(len(cl) for cl in cl_conj if np.all(ph_conj[cl] > 0.0))
+    neg_sizes = sorted(len(cl) for cl in cl_conj if np.all(ph_conj[cl] < 0.0))
+    assert pos_sizes == [1, 2]
+    assert neg_sizes == [1, 2]
+    # Exact conjugate mirror: cluster containing +1.0 (idx 3) has size 2, and -1.0 (idx 2) also has size 2
+    c_pos0 = next(cl for cl in cl_conj if 3 in cl)
+    c_neg0 = next(cl for cl in cl_conj if 2 in cl)
+    assert len(c_pos0) == len(c_neg0) == 2
+
+
+def test_fourier_coin_rejects_non_unitary_phase() -> None:
+    """Non-unitary fourier_phase != 2*pi must raise ValueError in fourier_coin and build_evolution_operator."""
+    with pytest.raises(ValueError, match="not unitary"):
+        fourier_coin(4, phase=np.pi)
+    with pytest.raises(ValueError, match="not unitary"):
+        fourier_coin(3, phase=0.5 * np.pi)
+
+    g = build_mukai_three_community_graph()
+    with pytest.raises(ValueError, match="not unitary"):
+        build_evolution_operator(g, coin="fourier", fourier_phase=np.pi)
+
+    # Valid unitary phases (2*pi and -2*pi) succeed
+    for valid_phase in (2.0 * np.pi, -2.0 * np.pi):
+        C = fourier_coin(4, phase=valid_phase)
+        assert np.allclose(C.conj().T @ C, np.eye(4), atol=1e-12)
+
+
+def test_run_port_ordering_sweep_weighted_graph_port_consistency() -> None:
+    """run_port_ordering_sweep on weighted non-ascending graph must match ports & use weighted_grover."""
+    W = np.array(
+        [
+            [0.0, 2.5, 0.8, 0.2],
+            [2.5, 0.0, 1.4, 0.0],
+            [0.8, 1.4, 0.0, 0.6],
+            [0.2, 0.0, 0.6, 0.0],
+        ],
+        dtype=float,
+    )
+    g_w = from_adjacency_matrix(W, communities={0: [0, 1], 1: [2, 3]}, port_ordering="weight_desc")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        sw = run_port_ordering_sweep(
+            g_w,
+            coin="fourier",
+            num_random_seeds=4,
+            base_seed=0,
+            deterministic_orderings=("weight_desc",),
+            init="weighted_mixed",
+        )
+    assert sw.grover_max_diff_across_seeds < 1e-12
+
+
+def test_lazy_rw_transition_matrix_unweighted_self_loop_detailed_balance() -> None:
+    """lazy_rw_transition_matrix(use_edge_weights=False, column_scale='auto') preserves detailed balance with loops."""
+    g_lazy = add_lazy_self_loops(build_mukai_three_community_graph(), self_loop_alpha=0.5)
+    P_lazy = lazy_rw_transition_matrix(
+        g_lazy, T=1, gamma=0.0, mode="cesaro", use_edge_weights=False, column_scale="auto"
+    )
+    P_walk = classical_rw_finite_average(
+        g_lazy, T=1, normalization="target_degree", use_edge_weights=False, column_scale="auto"
+    )
+    assert np.allclose(P_lazy, P_lazy.T, atol=1e-14)
+    assert np.allclose(P_lazy, P_walk, atol=1e-14)
+
+
+def test_random_port_ordering_preserved_in_lazy_self_loops_and_multiscale() -> None:
+    """add_lazy_self_loops preserves random ports without crashing; build_multiscale_network forwards seed."""
+    g_rnd = build_mukai_three_community_graph(port_ordering="random", seed=17)
+    g_zero = add_lazy_self_loops(g_rnd, self_loop_alpha=0.0)
+    assert g_zero.ports == g_rnd.ports
+
+    g_lazy = add_lazy_self_loops(g_rnd, self_loop_alpha=0.5)
+    for i in range(g_rnd.num_nodes):
+        assert g_lazy.ports[i] == g_rnd.ports[i] + (i,)
+
+    g_ms1, _ = build_multiscale_network((5, 15, 40), seed=7, weighted=True, port_ordering="random")
+    g_ms2, _ = build_multiscale_network((5, 15, 40), seed=7, weighted=True, port_ordering="random")
+    assert g_ms1.ports == g_ms2.ports
+    assert g_ms1.port_ordering == "random"
+
+
+def test_community_graph_disjoint_partition_and_pure_self_loop_alpha() -> None:
+    """Reject overlapping/duplicate community partitions and return inf for pure self-loop alpha."""
+    W = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 1.0], [0.0, 1.0, 0.0]], dtype=float)
+    with pytest.raises(ValueError, match="multiple communities"):
+        from_adjacency_matrix(W, communities={0: [0, 1], 1: [1, 2]})
+    with pytest.raises(ValueError, match="Duplicate node"):
+        from_adjacency_matrix(W, communities={0: [0, 0, 1], 1: [2]})
+    with pytest.raises(ValueError, match="overlapping"):
+        CommunityGraph(
+            num_nodes=3,
+            edges=((0, 1), (1, 2)),
+            communities={0: (0, 1), 1: (1, 2)},
+            node_to_community=np.array([0, 0, 1]),
+            hubs=(),
+            weights=W,
+            ports=((1,), (0, 2), (1,)),
+        )
+
+    W_pure_loop = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 2.5]], dtype=float)
+    g_pl = from_adjacency_matrix(W_pure_loop, keep_self_loops=True)
+    alphas = g_pl.self_loop_alphas
+    assert alphas[0] == 0.0 and alphas[1] == 0.0
+    assert np.isinf(alphas[2])
+
+
+def test_szegedy_gap_tol_max_schur_dim_column_scale_and_dark_minus_gap() -> None:
+    """Verify calibrated DEFAULT_GAP_TOL, max_schur_dim cap, column_scale='strength', and Dark_- phase gap."""
+    assert np.isclose(DEFAULT_GAP_TOL, 5e-5)
+
+    # max_schur_dim prevents OOM fallback when D exceeds cap
+    W_weak = _two_triangles_with_bridge(1e-6)  # D = 14
+    with pytest.raises(RuntimeError, match="max_schur_dim"):
+        szegedy_infinite_time_average(W_weak, max_schur_dim=10)
+
+    # column_scale="strength" matches walk.infinite_time_average
+    W_w = np.array([[0.0, 1.5, 0.4], [1.5, 0.0, 2.2], [0.4, 2.2, 0.0]], dtype=float)
+    g_w = from_adjacency_matrix(W_w)
+    U, _, _, sp = build_evolution_operator(g_w, coin="weighted_grover")
+    P_walk = infinite_time_average(U, sp, normalization="target_degree", graph=g_w, column_scale="strength")
+    P_sz = szegedy_infinite_time_average(g_w, normalization="target_degree", column_scale="strength")
+    assert np.allclose(P_sz, P_walk, atol=1e-13)
+
+    # Non-bipartite graph with M > N (K_4: M=6, N=4 -> dim Dark_- = 2 > 0) includes gap_to_pi
+    W_k4 = np.ones((4, 4), dtype=float) - np.eye(4)
+    spec_k4 = szegedy_spectral_decomposition(W_k4)
+    # T_W of K_4 has eigenvalues {1, -1/3, -1/3, -1/3} -> theta = arccos(-1/3) ~ 1.9106; gap to pi = pi - theta ~ 1.2310
+    expected_gap_to_pi = float(np.pi - np.arccos(-1.0 / 3.0))
+    assert np.isclose(spec_k4.min_inter_cluster_phase_gap, expected_gap_to_pi, atol=1e-12)
+
+
+def test_sec13f_pre2023_high_price_etfs_warrants_and_compound_suffixes() -> None:
+    """Verify pre-2023 BRK.A/NVR units, plural ETFS/warrant/fund filters, REIT retention, and compound suffixes."""
+    # 1. Pre-2023 filing (report_date < 2022-12-31) in $1,000s with BRK.A ($450k/sh) and NVR ($4.5k/sh)
+    xml_pre2023 = b"""<informationTable>
+      <infoTable><nameOfIssuer>BERKSHIRE HATHAWAY CL A</nameOfIssuer><cusip>084670108</cusip><value>450000</value>
+        <shrsOrPrnAmt><sshPrnamt>1000</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt></infoTable>
+      <infoTable><nameOfIssuer>NVR INC</nameOfIssuer><cusip>62944T105</cusip><value>4500</value>
+        <shrsOrPrnAmt><sshPrnamt>1000</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt></infoTable>
+    </informationTable>"""
+    df_pre = parse_13f_infotable_xml(xml_pre2023, report_date="2022-09-30")
+    brk = df_pre[df_pre["cusip"] == "084670108"].iloc[0]
+    nvr = df_pre[df_pre["cusip"] == "62944T105"].iloc[0]
+    assert np.isclose(brk["value_usd_k"], 450000.0)
+    assert np.isclose(nvr["value_usd_k"], 4500.0)
+
+    # 2. Expanded ETF/fund/crypto/warrant filters drop leaking non-equities while keeping corporate REITs & equities
+    rows = [
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "037833100", "issuer_name": "APPLE INC", "value_usd_k": 100.0, "portfolio_weight": 0.2},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "03064D108", "issuer_name": "AMERICOLD REALTY TRUST INC", "value_usd_k": 50.0, "portfolio_weight": 0.1},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "00039J101", "issuer_name": "AB ACTIVE ETFS INC", "value_usd_k": 20.0, "portfolio_weight": 0.1},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "26923G103", "issuer_name": "ETFIS SER TR I", "value_usd_k": 20.0, "portfolio_weight": 0.1},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "389637109", "issuer_name": "GRAYSCALE BITCOIN MINI TR ET", "value_usd_k": 20.0, "portfolio_weight": 0.1},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "09174C104", "issuer_name": "BITWISE FUNDS TRUST", "value_usd_k": 20.0, "portfolio_weight": 0.1},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "72201U106", "issuer_name": "PGIM HIGH YIELD BOND FUND IN", "value_usd_k": 20.0, "portfolio_weight": 0.1},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "09253N108", "issuer_name": "BLACKROCK MUNIHOLDINGS FD IN", "value_usd_k": 20.0, "portfolio_weight": 0.1},
+        {"cik": "1", "manager_name": "F1", "archetype": "Passive_Giants", "report_date": "2026-09-30",
+         "cusip": "Y2066G138", "issuer_name": "DIANA SHIPPING INC EQUITY WARRANT", "value_usd_k": 20.0, "portfolio_weight": 0.1},
+    ]
+    cleaned, info = clean_13f_equity_universe(pd.DataFrame(rows))
+    assert info["etf_rows_dropped"] == 7
+    assert set(cleaned["cusip"]) == {"037833100", "03064D108"}
+
+    # 3. Compound suffix stripping (L3): "CL A COM" -> strips both COM and CL A
+    assert _normalize_issuer_base_name("ALPHABET INC CL A COM") == "ALPHABET INC"
+    assert _normalize_issuer_base_name("ACME CORP NEW CL B COM") == "ACME CORP"

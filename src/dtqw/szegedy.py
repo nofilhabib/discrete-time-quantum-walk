@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 import logging
+from typing import Literal
 import warnings
 
 import numpy as np
@@ -51,7 +52,8 @@ from dtqw.walk import (
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_GAP_TOL: float = 1e-7
+DEFAULT_GAP_TOL: float = 5e-5
+DEFAULT_MAX_SCHUR_DIM: int = 4000
 
 SzegedyInit = CoinInitScheme
 
@@ -220,18 +222,25 @@ def szegedy_spectral_decomposition(
         phases[interior_idx], deg_tol=deg_tol, indices=interior_idx
     )
 
+    n_loops = int(np.count_nonzero(np.diag(W_sym) > 0.0))
+    m_simple = int((int(np.count_nonzero(W_sym > 0.0)) - n_loops) // 2)
+    dim_dark_minus = m_simple + n_loops - N + n_minus
+    has_minus_one_mode = (len(minus_idx) > 0) or (dim_dark_minus > 0)
+
     if len(interior_idx) == 0:
         min_spectral_gap = float("inf")
-        min_phase_gap = float(np.pi) if (len(plus_idx) > 0 and len(minus_idx) > 0) else float("inf")
+        min_phase_gap = (
+            float(np.pi) if (len(plus_idx) > 0 and has_minus_one_mode) else float("inf")
+        )
     else:
         int_evals = evals[interior_idx]
         int_phases = phases[interior_idx]
         min_spectral_gap = float(min(np.min(1.0 - int_evals), np.min(1.0 + int_evals)))
         gap_to_zero = float(np.min(int_phases))
         gap_to_pi = float(np.pi - np.max(int_phases))
-        # On the full unit circle S^1, Bright phases are {0} U {+-theta_k} U ({pi} if bipartite)
+        # On the full unit circle S^1, eigenphases include {0} U {+-theta_k} U ({pi} if bipartite or Dark_- > 0)
         boundary_gaps = [gap_to_zero, 2.0 * gap_to_pi]
-        if len(minus_idx) > 0:
+        if has_minus_one_mode:
             boundary_gaps.append(gap_to_pi)
         min_phase_gap = float(min(int_min_gap, min(boundary_gaps)))
 
@@ -452,8 +461,16 @@ def _szegedy_schur_fallback(
     deg_tol: float,
     return_components: bool,
     reason: str,
+    column_scale: Literal["degree", "strength"] = "degree",
+    max_schur_dim: int = DEFAULT_MAX_SCHUR_DIM,
 ) -> np.ndarray | SzegedyComponents:
     """Exact D x D Schur fallback used when the N x N Szegedy solver faces small spectral gaps."""
+    hilbert_dim = int(np.count_nonzero(W_sym > 0.0))
+    if hilbert_dim > int(max_schur_dim):
+        raise RuntimeError(
+            f"Szegedy Schur fallback aborted: Hilbert space dimension D={hilbert_dim} exceeds "
+            f"max_schur_dim={int(max_schur_dim)} (triggered by: {reason})."
+        )
     warnings.warn(
         f"Szegedy O(N^3) solver falling back to exact D x D Schur solver: {reason}",
         RuntimeWarning,
@@ -475,7 +492,10 @@ def _szegedy_schur_fallback(
         spectrum=spec_u,
         graph=g,
     )
-    P_norm = normalize_transition_matrix(P_raw, sp.degrees, normalization=normalization)
+    norm_strengths = g.strengths if column_scale == "strength" else None
+    P_norm = normalize_transition_matrix(
+        P_raw, sp.degrees, normalization=normalization, strengths=norm_strengths
+    )
 
     if not return_components:
         return P_norm
@@ -549,15 +569,20 @@ def szegedy_infinite_time_average(
     return_components: bool = False,
     gap_tol: float = DEFAULT_GAP_TOL,
     allow_schur_fallback: bool = True,
+    column_scale: Literal["degree", "strength"] = "degree",
+    max_schur_dim: int = DEFAULT_MAX_SCHUR_DIM,
 ) -> np.ndarray | SzegedyComponents:
     """Compute exact Weighted Grover ``P_bar(inf)`` in O(N^3) time and O(N^2) memory.
 
     Never allocates any D x D matrix on well-conditioned graphs. Automatically guards
     against weak-bridge / near-bipartite cancellation (``min(1 - |lambda|) < gap_tol``)
     and verifies row-sum conservation (``1.0 ± 1e-9``) and non-negativity (``>= -1e-9``)
-    before any clipping, falling back to the exact Schur solver if numerical instability
-    is detected.
+    before any clipping, falling back to the exact Schur solver (up to ``max_schur_dim``)
+    if numerical instability is detected.
     """
+    if column_scale not in ("degree", "strength"):
+        raise ValueError(f"Unknown quantum column_scale: {column_scale!r}")
+
     W_raw = W_or_graph.weights if isinstance(W_or_graph, CommunityGraph) else np.asarray(W_or_graph, dtype=float)
     W = _validate_weight_matrix(W_raw, allow_zero_strength=False)
 
@@ -577,6 +602,8 @@ def szegedy_infinite_time_average(
                 deg_tol=deg_tol,
                 return_components=return_components,
                 reason=reason,
+                column_scale=column_scale,
+                max_schur_dim=max_schur_dim,
             )
         raise RuntimeError(
             f"Szegedy O(N^3) solver aborted ({reason}) and allow_schur_fallback=False."
@@ -741,11 +768,16 @@ def szegedy_infinite_time_average(
                 deg_tol=deg_tol,
                 return_components=return_components,
                 reason=reason,
+                column_scale=column_scale,
+                max_schur_dim=max_schur_dim,
             )
         raise RuntimeError(f"Szegedy O(N^3) solver failed: {reason}.")
 
     P_raw = np.clip(P_raw_unclipped, 0.0, None)
-    P_norm = normalize_transition_matrix(P_raw, spec.degrees, normalization=normalization)
+    norm_strengths = spec.strengths if column_scale == "strength" else None
+    P_norm = normalize_transition_matrix(
+        P_raw, spec.degrees, normalization=normalization, strengths=norm_strengths
+    )
 
     if not return_components:
         return P_norm

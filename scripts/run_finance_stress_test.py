@@ -43,9 +43,7 @@ for _p in (SRC_DIR, SCRIPTS_DIR):
 
 from _experiment_utils import (
     json_sanitize,
-    paired_wilcoxon_test,
     provenance_metadata,
-    summarize_samples,
 )
 from dtqw.baselines import evaluate_regularized_spectral, squared_eigenvector_bright_kernel
 from dtqw.finance import (
@@ -90,7 +88,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--gamma", type=float, default=2.0)
     parser.add_argument("--port-avg-seeds", type=int, default=10)
-    parser.add_argument("--bootstrap-iters", type=int, default=100)
+    parser.add_argument("--bootstrap-iters", type=int, default=500)
     parser.add_argument("--block-length", type=int, default=15)
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs")
     return parser.parse_args()
@@ -211,13 +209,69 @@ def _score_five_models_stage1(g: CommunityGraph, crw_T: int = 15) -> dict[str, d
     }
 
 
+def _summarize_block_bootstrap(values: list[float]) -> dict[str, float]:
+    """Summarize moving-block bootstrap replicates using empirical 2.5%-97.5% quantiles."""
+    arr = np.asarray(values, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if len(arr) == 0:
+        return {
+            "n": 0.0,
+            "mean": float("nan"),
+            "std": float("nan"),
+            "median": float("nan"),
+            "iqr": float("nan"),
+            "ci95_low": float("nan"),
+            "ci95_high": float("nan"),
+        }
+    q025, q25, q75, q975 = np.quantile(arr, [0.025, 0.25, 0.75, 0.975])
+    return {
+        "n": float(len(arr)),
+        "mean": float(np.mean(arr)),
+        "std": float(np.std(arr)),
+        "median": float(np.median(arr)),
+        "iqr": float(q75 - q25),
+        "ci95_low": float(q025),
+        "ci95_high": float(q975),
+    }
+
+
+def _paired_bootstrap_diff(x: list[float], y: list[float]) -> dict[str, float]:
+    """Compute paired bootstrap difference stats (mean, 2.5%-97.5% CI, two-sided p-value)."""
+    xa = np.asarray(x, dtype=float)
+    ya = np.asarray(y, dtype=float)
+    mask = np.isfinite(xa) & np.isfinite(ya)
+    diff = xa[mask] - ya[mask]
+    n_iters = int(len(diff))
+    if n_iters == 0:
+        return {
+            "n_iters": 0.0,
+            "mean_diff": float("nan"),
+            "median_diff": float("nan"),
+            "ci95_low": float("nan"),
+            "ci95_high": float("nan"),
+            "p_value": float("nan"),
+        }
+    q025, q975 = np.quantile(diff, [0.025, 0.975])
+    p_le = float(np.mean(diff <= 0.0))
+    p_ge = float(np.mean(diff >= 0.0))
+    p_val = float(min(1.0, 2.0 * min(p_le, p_ge)))
+    return {
+        "n_iters": float(n_iters),
+        "mean_diff": float(np.mean(diff)),
+        "median_diff": float(np.median(diff)),
+        "ci95_low": float(q025),
+        "ci95_high": float(q975),
+        "p_value": p_val,
+    }
+
+
 def _run_block_bootstrap(
     returns_df: pd.DataFrame,
     communities: dict[int, list[int]],
     sector_names: dict[int, str],
     top_k: int,
     gamma: float,
-    n_iters: int = 100,
+    n_iters: int = 500,
     block_length: int = 15,
     seed: int = 42,
 ) -> dict[str, object]:
@@ -261,12 +315,12 @@ def _run_block_bootstrap(
                 records[m][k].append(sc_b[m][k])
 
     summary = {
-        m: {k: summarize_samples(records[m][k]) for k in metrics} for m in model_names
+        m: {k: _summarize_block_bootstrap(records[m][k]) for k in metrics} for m in model_names
     }
-    wilcoxon = {}
+    paired_diff = {}
     for other in model_names[1:]:
-        wilcoxon[f"Weighted_Grover_vs_{other}"] = {
-            k: paired_wilcoxon_test(records["Weighted Grover"][k], records[other][k])
+        paired_diff[f"Weighted_Grover_vs_{other}"] = {
+            k: _paired_bootstrap_diff(records["Weighted Grover"][k], records[other][k])
             for k in ("ari", "worst_f1", "macro_f1", "offdiag_contrast", "weakest_contrast")
         }
 
@@ -276,8 +330,10 @@ def _run_block_bootstrap(
         "seed": int(seed),
         "top_k": int(top_k),
         "gamma": float(gamma),
+        "ci_method": "empirical_block_bootstrap_quantiles_2.5_97.5",
+        "diff_method": "paired_block_bootstrap_diff_quantiles",
         "models": summary,
-        "paired_wilcoxon": wilcoxon,
+        "paired_bootstrap_diff": paired_diff,
     }
 
 
@@ -494,6 +550,14 @@ def main() -> None:
             f"{md['worst_f1']['mean']:.3f} | "
             f"[{md['worst_f1']['ci95_low']:.3f}, {md['worst_f1']['ci95_high']:.3f}] | "
             f"{md['offdiag_contrast']['mean']:.2f} |"
+        )
+    print("\nPaired Block-Bootstrap Differences (Weighted Grover - Baseline, ARI):")
+    print("| Comparison | Mean Diff | 95% Diff CI | Two-Sided Boot p |")
+    print("| :--- | :---: | :---: | :---: |")
+    for comp_lbl, cd in boot_res["paired_bootstrap_diff"].items():  # type: ignore[union-attr]
+        a = cd["ari"]
+        print(
+            f"| {comp_lbl} | {a['mean_diff']:+.3f} | [{a['ci95_low']:+.3f}, {a['ci95_high']:+.3f}] | {a['p_value']:.4f} |"
         )
 
     # Top-k sensitivity grid on Stage 1
