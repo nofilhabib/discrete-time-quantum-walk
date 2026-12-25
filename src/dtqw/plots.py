@@ -324,9 +324,11 @@ def plot_eigenvalue_spectrum(
         ax.set_title(title, fontweight="bold")
 
     def _canon_phases(phases: np.ndarray) -> np.ndarray:
-        return np.where(np.abs(phases + np.pi) < 1e-9, np.pi, phases)
+        out = np.where(np.abs(phases + np.pi) < 1e-9, np.pi, phases)
+        return np.where(np.abs(out) < 1e-9, 0.0, out)
 
-    bins = np.linspace(-np.pi, np.pi, 21)
+    # Odd bin count (21 bins / 22 edges) centers one bin directly on 0.0 so +1 degeneracies do not split.
+    bins = np.linspace(-np.pi, np.pi, 22)
     axes[2].hist(
         _canon_phases(sf.phases), bins=bins, alpha=0.65, color="#2b6cb0", label="Fourier", edgecolor="white"
     )
@@ -426,20 +428,22 @@ def plot_port_ordering_sensitivity(
             ax.axhline(val, color=color, ls=ls, lw=1.8, label=f"{lbl} ({val:.2f})")
     ens_ratio = sweep.ensemble_mean_metrics.offdiag_contrast_ratio
     ax.axhline(ens_ratio, color="#d97706", ls="-", lw=2.0, label=f"Port-avg <P> ({ens_ratio:.2f})")
+    g_ratio = sweep.grover_metrics.offdiag_contrast_ratio
+    ax.axhline(g_ratio, color="#c53030", ls=(0, (3, 1, 1, 1)), lw=1.6, label=f"Grover inv. ({g_ratio:.2f})")
     ax.set_xticks([0.0])
     ax.set_xticklabels([f"Random\n(n={sweep.num_random_seeds})"])
     ax.set_xlim(-0.55, 0.55)
-    ax.set_ylim(0.0, max(float(np.max(off_ratios)) * 1.15, ens_ratio * 1.15))
+    ax.set_ylim(0.0, max(float(np.max(off_ratios)) * 1.15, ens_ratio * 1.15, g_ratio * 1.10))
     ax.set_ylabel("Off-diag contrast ratio (IntraOff / Inter)")
     ax.set_title("(a) Contrast Ratio Sensitivity", fontweight="bold", pad=8)
     ax.grid(True, axis="y", ls=":", color="#e2e8f0")
-    ax.legend(
+    leg_a = ax.legend(
         frameon=True,
         facecolor="white",
         framealpha=0.95,
         fontsize=7.3,
         loc="upper center",
-        bbox_to_anchor=(0.5, -0.15),
+        bbox_to_anchor=(0.5, -0.14),
         ncol=1,
     )
 
@@ -510,7 +514,7 @@ def plot_port_ordering_sensitivity(
     cbar_s = fig.colorbar(im_std, ax=ax, fraction=0.046, pad=0.04)
     cbar_s.set_label("Std across port seeds")
 
-    fig.savefig(out, bbox_inches="tight", bbox_extra_artists=(leg_b,), pad_inches=0.14)
+    fig.savefig(out, bbox_inches="tight", bbox_extra_artists=(leg_a, leg_b), pad_inches=0.14)
     plt.close(fig)
     return out
 
@@ -915,7 +919,15 @@ def plot_self_loop_alpha_sweep(
     ax.set_ylim(0.0, None)
     ax.set_title("(b) Community Block Contrast vs. $\\alpha$", fontweight="bold")
     ax.grid(True, ls=":", color="#e2e8f0")
-    ax.legend(frameon=True, facecolor="white", framealpha=0.95, fontsize=7.6, loc="upper right")
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        framealpha=0.95,
+        fontsize=7.4,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+    )
 
     # Panel (c): Self-Localization (Diag/IntraOff) and mean diagonal mass
     ax = axes[2]
@@ -1174,7 +1186,6 @@ def plot_multiscale_heatmaps(
         "Multiscale [5, 15, 40] Network (Representative Seed) — Ordered Transition Probabilities $\\bar{P}$ (Pooled Scale)",
         fontsize=12.4,
         fontweight="bold",
-        y=1.04,
     )
     fig.savefig(out, bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)

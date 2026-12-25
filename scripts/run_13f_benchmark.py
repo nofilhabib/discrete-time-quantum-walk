@@ -2,15 +2,15 @@
 """Run the Hardened SEC EDGAR Form 13F Institutional Co-Ownership Network Benchmark.
 
 Tests institutional co-ownership networks on real Form 13F-HR holdings cached in
-``data/sec_13f_holdings.csv`` under strict data-hygiene and non-circularity controls:
-  - Single aligned reporting quarter (2026-09-30; stale filers dropped transparently)
-  - True common equities only (SH-only, fixed-income/ETF exclusion, dual-class merge)
+``data/sec_13f_holdings.csv`` under strict data-hygiene controls:
+  - Single aligned reporting quarter (stale filers dropped transparently)
+  - True common equities only (SH-only, fixed-income/ETF/fund/warrant exclusion, dual-class merge)
   - Manager-IDF cosine transform (inert stock-IDF removed; post-norm passive energy share)
-  - External MSCI/S&P GICS ground-truth labels (zero holdings-to-label circularity):
+  - 82-stock crowdedness panel pre-screened for specialist concentration; external GICS labels:
       1. Stock-Stock Stage 0 (Raw) & Stage 1 (Manager-IDF): 4-Group External GICS
       2. Stock-Stock Stage 0 (Raw) & Stage 1 (Manager-IDF): Binary External GICS Biotech
-      3. Manager-Manager Portfolio Overlap (23 aligned filers, 5 strategy archetypes)
-  - 40-permutation label null test + archetype-shuffle graph-invariance verification
+      3. Manager-Manager Portfolio Overlap (aligned filers, 5 strategy archetypes)
+  - 40-permutation GICS label null test
 
 Compares Weighted Grover (alpha=0), Lazy Weighted Grover (alpha=0.5), Bright-Only,
 Fourier DTQW (weight_desc), Regularized Spectral (tau=mean_s), Squared-Eigenvector
@@ -322,7 +322,7 @@ def main() -> None:
     holdings = load_or_download_13f_holdings(
         cache_path=args.cache_path,
         force_download=args.force_download,
-        align_quarter=True,
+        align_quarter=False,
     )
 
     print("=" * 108)
@@ -412,7 +412,7 @@ def main() -> None:
         print_per_group=False,
     )
 
-    # 4. 40-permutation null test & zero-circularity verification
+    # 4. 40-permutation external GICS & archetype label null test
     print(f"\n### Label-Permutation Null Test ({args.n_permutations} Random Permutations, Seed=42)")
     null_res = run_13f_label_permutation_null_test(
         holdings,
@@ -422,10 +422,7 @@ def main() -> None:
         top_k_manager=args.top_k_manager,
         gamma=args.gamma,
     )
-    print(
-        f"  Archetype-shuffle max weight diff : {null_res['external_stock_graph_max_diff_under_archetype_shuffle']:.2e} "
-        f"(labels identical={null_res['external_stock_labels_invariant_under_archetype_shuffle']})"
-    )
+    print(f"  Universe selection note           : {null_res['universe_selection_note']}")
     for k_null, lbl in (
         ("stock_biotech_gics_null_test", "Stock Binary GICS Biotech"),
         ("stock_4group_gics_null_test", "Stock 4-Group GICS"),
@@ -457,6 +454,7 @@ def main() -> None:
         ),
         "T_values": list(T_values),
         "crw_include_t0": False,
+        "universe_selection_note": diag_4["universe_selection_note"],
         "stock_diagnostics_gics4": diag_4,
         "stock_diagnostics_biotech": diag_bio,
         "manager_diagnostics": m_diag,

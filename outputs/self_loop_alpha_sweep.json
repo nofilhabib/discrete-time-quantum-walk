@@ -1,7 +1,7 @@
 {
   "provenance": {
     "script": "run_self_loop_sweep.py",
-    "generated_utc": "2026-12-22T20:59:20.858210+00:00",
+    "generated_utc": "2026-12-25T11:49:17.570582+00:00",
     "python_version": "3.13.5",
     "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
     "package_versions": {
@@ -44,9 +44,9 @@
           "ari_louvain": 0.7907324851127526,
           "nmi_louvain": 0.9021383759288275,
           "num_louv": 5,
-          "offdiag_contrast": 28.6383504102059,
-          "self_loc": 6.374637297518239,
-          "mean_diag": 0.04624252679592822,
+          "offdiag_contrast": 28.638350410205902,
+          "self_loc": 6.3746372975182375,
+          "mean_diag": 0.04624252679592821,
           "mean_diag_raw": 0.35789944161246906,
           "oracle": 0
         },
@@ -76,10 +76,10 @@
           "ari_louvain": 0.7907324851127526,
           "nmi_louvain": 0.9021383759288275,
           "num_louv": 5,
-          "offdiag_contrast": 28.672813316689275,
+          "offdiag_contrast": 28.67281331668928,
           "self_loc": 8.258414822943294,
           "mean_diag": 0.04807979024283849,
-          "mean_diag_raw": 0.420758842759209,
+          "mean_diag_raw": 0.42075884275920894,
           "oracle": 0
         },
         {
@@ -92,10 +92,10 @@
           "ari_louvain": 0.7907324851127526,
           "nmi_louvain": 0.9021383759288275,
           "num_louv": 5,
-          "offdiag_contrast": 29.049607524169875,
-          "self_loc": 7.988417111970504,
+          "offdiag_contrast": 29.04960752416988,
+          "self_loc": 7.988417111970503,
           "mean_diag": 0.04722190039430944,
-          "mean_diag_raw": 0.41391004840753454,
+          "mean_diag_raw": 0.4139100484075345,
           "oracle": 0
         },
         {
@@ -111,7 +111,7 @@
           "offdiag_contrast": 29.303147230738514,
           "self_loc": 7.81372243075588,
           "mean_diag": 0.04665532051705681,
-          "mean_diag_raw": 0.40954809919379453,
+          "mean_diag_raw": 0.4095480991937946,
           "oracle": 0
         },
         {
@@ -140,8 +140,8 @@
           "ari_louvain": 0.7907324851127526,
           "nmi_louvain": 0.9021383759288275,
           "num_louv": 5,
-          "offdiag_contrast": 29.50655585878728,
-          "self_loc": 7.686871172517538,
+          "offdiag_contrast": 29.506555858787284,
+          "self_loc": 7.686871172517537,
           "mean_diag": 0.04624588491752781,
           "mean_diag_raw": 0.4069140000916649,
           "oracle": 0
@@ -325,7 +325,7 @@
           "offdiag_contrast": 10.515942335593387,
           "self_loc": 10.348820954338889,
           "mean_diag": 0.04669222161734322,
-          "mean_diag_raw": 0.41226115359872945,
+          "mean_diag_raw": 0.41226115359872934,
           "oracle": 0
         },
         {
@@ -341,7 +341,7 @@
           "offdiag_contrast": 10.596717954356789,
           "self_loc": 10.106373325500801,
           "mean_diag": 0.04611984135744276,
-          "mean_diag_raw": 0.407629820533209,
+          "mean_diag_raw": 0.4076298205332091,
           "oracle": 0
         },
         {
@@ -370,10 +370,10 @@
           "ari_louvain": 0.7674418604651163,
           "nmi_louvain": 0.8725724865997438,
           "num_louv": 5,
-          "offdiag_contrast": 10.824174025970226,
+          "offdiag_contrast": 10.82417402597023,
           "self_loc": 9.395575698166022,
           "mean_diag": 0.044354076213817976,
-          "mean_diag_raw": 0.3936532632885596,
+          "mean_diag_raw": 0.39365326328855954,
           "oracle": 0
         },
         {
@@ -386,7 +386,7 @@
           "ari_louvain": 0.7674418604651163,
           "nmi_louvain": 0.8725724865997438,
           "num_louv": 5,
-          "offdiag_contrast": 10.873700236346686,
+          "offdiag_contrast": 10.873700236346687,
           "self_loc": 9.203604002824425,
           "mean_diag": 0.04384803809103369,
           "mean_diag_raw": 0.38987790764495683,
@@ -403,8 +403,8 @@
           "nmi_louvain": 0.8725724865997438,
           "num_louv": 5,
           "offdiag_contrast": 10.887993318204673,
-          "self_loc": 9.110222400806634,
-          "mean_diag": 0.043592613636550995,
+          "self_loc": 9.110222400806638,
+          "mean_diag": 0.04359261363655101,
           "mean_diag_raw": 0.3881341607174563,
           "oracle": 0
         },

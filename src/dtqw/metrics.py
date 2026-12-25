@@ -456,9 +456,12 @@ def run_port_ordering_sweep(
     rand_distinct = np.empty(num_random_seeds, dtype=int)
 
     # Grover invariance check across ALL random port permutations
-    U_g_ref, _, _, sp_g_ref = build_evolution_operator(
-        with_port_ordering(graph, port_ordering="ascending"), coin="grover"
-    )
+    edge_weights = [float(graph.weights[u, v]) for u, v in graph.edges]
+    has_nonunit_weights = bool(edge_weights) and (not np.allclose(edge_weights, 1.0, atol=1e-12))
+    grover_coin_type: CoinType = "weighted_grover" if has_nonunit_weights else "grover"
+
+    g_asc = with_port_ordering(graph, port_ordering="ascending")
+    U_g_ref, _, _, sp_g_ref = build_evolution_operator(g_asc, coin=grover_coin_type)
     spec_g_ref = spectral_decomposition_unitary(U_g_ref, deg_tol=deg_tol)
     P_g_ref = infinite_time_average(
         U_g_ref,
@@ -467,10 +470,10 @@ def run_port_ordering_sweep(
         normalization=normalization,
         deg_tol=deg_tol,
         spectrum=spec_g_ref,
-        graph=graph,
+        graph=g_asc,
     )
     grover_deg = eigenvalue_degeneracy_summary(U_g_ref, deg_tol=deg_tol, spectrum=spec_g_ref)
-    grover_metrics = block_contrast_metrics(P_g_ref, graph)
+    grover_metrics = block_contrast_metrics(P_g_ref, g_asc)
     grover_max_diff = 0.0
 
     for idx in range(num_random_seeds):
@@ -487,7 +490,7 @@ def run_port_ordering_sweep(
         rand_distinct[idx] = eigenvalue_degeneracy_summary(U, deg_tol=deg_tol, spectrum=spec).num_distinct
 
         # Verify Grover permutation invariance on EVERY random port seed
-        U_g, _, _, sp_g = build_evolution_operator(g_rnd, coin="grover")
+        U_g, _, _, sp_g = build_evolution_operator(g_rnd, coin=grover_coin_type)
         P_g = infinite_time_average(
             U_g, sp_g, init=init, normalization=normalization, deg_tol=deg_tol, graph=g_rnd
         )

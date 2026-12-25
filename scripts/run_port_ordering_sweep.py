@@ -129,11 +129,12 @@ def _run_weighted_nonplanar_equity_sweep(
             "offdiag_contrast": float(sc["offdiag_contrast"]),  # type: ignore[arg-type]
         }
 
-    # Weighted Grover reference (strictly port-invariant)
+    # Weighted Grover reference (strictly port-invariant — verified across all random port seeds below)
     P_wg_ref = szegedy_infinite_time_average(
         g_eq, init="incoherent_ports", normalization="target_degree"
     )
     sc_wg = score_community_kernel(P_wg_ref, g_eq, seed=42, include_louvain=False)
+    grover_max_diff = 0.0
 
     N = g_eq.num_nodes
     rand_stack = np.empty((num_seeds, N, N), dtype=float)
@@ -150,6 +151,13 @@ def _run_weighted_nonplanar_equity_sweep(
         rand_aris.append(float(sc["ari"]))  # type: ignore[arg-type]
         rand_wf1s.append(float(sc["worst_f1"]))  # type: ignore[arg-type]
         rand_contrs.append(float(sc["offdiag_contrast"]))  # type: ignore[arg-type]
+
+        # Verify Weighted Grover permutation invariance on every random port seed (explicit D x D U)
+        U_wg, _, _, sp_wg = build_evolution_operator(g_rnd, coin="weighted_grover")
+        P_wg_rnd = infinite_time_average(
+            U_wg, sp_wg, init="incoherent_ports", normalization="target_degree", graph=g_rnd
+        )
+        grover_max_diff = max(grover_max_diff, float(np.max(np.abs(P_wg_rnd - P_wg_ref))))
 
     ens_mean = np.mean(rand_stack, axis=0)
     sc_ens = score_community_kernel(ens_mean, g_eq, seed=42, include_louvain=False)
@@ -188,6 +196,7 @@ def _run_weighted_nonplanar_equity_sweep(
             "worst_f1": float(sc_wg["worst_f1"]),  # type: ignore[arg-type]
             "macro_f1": float(sc_wg["macro_f1"]),  # type: ignore[arg-type]
             "offdiag_contrast": float(sc_wg["offdiag_contrast"]),  # type: ignore[arg-type]
+            "grover_max_diff_across_seeds": float(grover_max_diff),
         },
     }
 
@@ -358,7 +367,8 @@ def main() -> None:
     )
     print(
         f"  Weighted Grover (inv.)  : ARI={eq_sweep['weighted_grover_invariant']['ari']:.3f}, "  # type: ignore[index]
-        f"OffContr={eq_sweep['weighted_grover_invariant']['offdiag_contrast']:.2f}"  # type: ignore[index]
+        f"OffContr={eq_sweep['weighted_grover_invariant']['offdiag_contrast']:.2f}, "  # type: ignore[index]
+        f"max |diff|={eq_sweep['weighted_grover_invariant']['grover_max_diff_across_seeds']:.2e}"  # type: ignore[index]
     )
 
     # Save structured JSON & CSV
